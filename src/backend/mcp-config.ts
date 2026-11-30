@@ -55,6 +55,20 @@ export function validateMcpServer(server: McpServerConfig): void {
   if (server.exposure !== undefined && !VALID_EXPOSURES.has(String(server.exposure))) {
     throw new Error(`exposure must be one of ${[...VALID_EXPOSURES].join(', ')}`);
   }
+  // pi keeps the whole entry when one toolExposure value is invalid, so a
+  // typo would silently drop the server's hidden-tool filter.
+  if (server.toolExposure !== undefined) {
+    const map = server.toolExposure;
+    if (!map || typeof map !== 'object' || Array.isArray(map)) {
+      throw new Error('toolExposure must be an object mapping tool patterns to an exposure');
+    }
+    for (const [pattern, exposure] of Object.entries(map)) {
+      if (!pattern.trim()) throw new Error('toolExposure tool patterns must not be empty');
+      if (!VALID_EXPOSURES.has(String(exposure))) {
+        throw new Error(`toolExposure for "${pattern}" must be one of ${[...VALID_EXPOSURES].join(', ')}`);
+      }
+    }
+  }
 }
 
 export function getMcpServers(user: string): Record<string, McpServerConfig> {

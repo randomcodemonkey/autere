@@ -43,6 +43,7 @@ type McpServerEditDraft = {
   url: string;
   headers: string;
   exposure: string;
+  hiddenTools: string;
   description: string;
   enabled: boolean;
 };
@@ -55,9 +56,29 @@ const makeMcpServerDraft = (name: string, server: Record<string, any> = {}): Mcp
   url: server.url || '',
   headers: Object.entries(server.headers || {}).map(([key, value]) => `${key}: ${value}`).join('\n'),
   exposure: server.exposure || 'codemode',
+  hiddenTools: mcpHiddenPatterns(server.toolExposure).join('\n'),
   description: server.description || '',
   enabled: server.enabled !== false,
 });
+
+/** Patterns the server hides from the model, MCP search and codemode (pi `toolExposure` = hidden). */
+const mcpHiddenPatterns = (toolExposure: unknown): string[] =>
+  Object.entries((toolExposure && typeof toolExposure === 'object' ? toolExposure : {}) as Record<string, unknown>)
+    .filter(([, exposure]) => exposure === 'hidden')
+    .map(([pattern]) => pattern);
+
+const parseMcpPatterns = (text: string): string[] => text.split(/[\r\n,]+/)
+  .map((pattern) => pattern.trim())
+  .filter(Boolean);
+
+/** Hidden patterns win over hand-written non-hidden overrides; an empty result drops the key. */
+const buildMcpToolExposure = (existing: unknown, hiddenText: string): Record<string, string> | undefined => {
+  const kept = Object.entries((existing && typeof existing === 'object' ? existing : {}) as Record<string, string>)
+    .filter(([, exposure]) => exposure !== 'hidden');
+  const hidden = parseMcpPatterns(hiddenText);
+  const merged = { ...Object.fromEntries(kept), ...Object.fromEntries(hidden.map((pattern) => [pattern, 'hidden'])) };
+  return Object.keys(merged).length ? merged : undefined;
+};
 
 const parseMcpHeaders = (text: string): Record<string, string> | undefined => {
   const entries = text.split(/\r?\n/)
@@ -99,6 +120,9 @@ const McpServersSection: React.FC<{ field: SettingField; value: unknown; onChang
 
     const server = { ...(editing.originalName ? servers[editing.originalName] : {}) };
     if (editing.draft.exposure !== (server.exposure || 'codemode')) server.exposure = editing.draft.exposure;
+    const toolExposure = buildMcpToolExposure(server.toolExposure, editing.draft.hiddenTools);
+    if (toolExposure) server.toolExposure = toolExposure;
+    else delete server.toolExposure;
     if (editing.draft.description !== (server.description || '')) server.description = editing.draft.description || undefined;
     if (editing.draft.enabled !== (server.enabled !== false)) server.enabled = editing.draft.enabled;
     if (editing.draft.type === 'stdio') {
@@ -147,12 +171,13 @@ const McpServersSection: React.FC<{ field: SettingField; value: unknown; onChang
                 const server = servers[name] || {};
                 const isStdio = server.command !== undefined;
                 const endpoint = isStdio ? [server.command, ...(Array.isArray(server.args) ? server.args : [])].filter(Boolean).join(' ') : server.url;
+                const hiddenCount = mcpHiddenPatterns(server.toolExposure).length;
                 return (
                   <tr key={name}>
                     <td data-label="Server"><div className="mcp-server-summary"><strong className="mcp-server-name">{name}</strong>{server.description && <span className="mcp-server-description">{server.description}</span>}</div></td>
                     <td data-label="Type">{isStdio ? 'stdio' : 'HTTP'}</td>
                     <td data-label="Endpoint"><code className="mcp-endpoint">{endpoint || '—'}</code></td>
-                    <td data-label="Exposure">{server.exposure || 'codemode'}</td>
+                    <td data-label="Exposure">{server.exposure || 'codemode'}{hiddenCount ? ` · ${hiddenCount} hidden` : ''}</td>
                     <td data-label="Status">{server.enabled === false ? 'Disabled' : 'Enabled'}</td>
                     <td data-label="Actions" className="data-table-actions">
                       <button className="btn btn-default mcp-edit" type="button" onClick={() => openEdit(name)}>Edit</button>
@@ -215,6 +240,11 @@ const McpServersSection: React.FC<{ field: SettingField; value: unknown; onChang
                 <option value="deferred">deferred (tool search)</option>
                 <option value="direct">direct</option>
               </select>
+            </label>
+            <label className="mcp-edit-field">
+              <span>Hidden tools</span>
+              <span className="settings-description">One pattern per line; * matches any characters (delete_*). Hidden tools stay out of MCP search, codemode and the model. Applies once the session restarts.</span>
+              <textarea className="settings-input mcp-hidden-tools" rows={3} value={editing.draft.hiddenTools} placeholder={'delete_*\nlist_secrets'} onChange={(e) => updateDraft({ hiddenTools: e.target.value })} />
             </label>
             <label className="mcp-edit-field">
               <span>Description</span>

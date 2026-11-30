@@ -27,4 +27,11 @@ assert.equal(JSON.parse(readFileSync(join(fresh, 'mcp.json'), 'utf-8')).mcpServe
 assert.equal(deleteMcpServer('fresh', 'github'), true);
 assert.deepEqual(getMcpServers('fresh'), {});
 
+// toolExposure (hidden tools) round-trips and is validated before it reaches pi.
+setMcpServer('fresh', 'github', { command: 'npx', exposure: 'deferred', toolExposure: { 'delete_*': 'hidden', search_code: 'direct' } });
+assert.deepEqual(getMcpServers('fresh').github.toolExposure, { 'delete_*': 'hidden', search_code: 'direct' });
+assert.throws(() => setMcpServer('fresh', 'github', { command: 'npx', toolExposure: { 'delete_*': 'hiden' } }), /toolExposure for "delete_\*" must be one of/);
+assert.throws(() => setMcpServer('fresh', 'github', { command: 'npx', toolExposure: ['hidden'] as any }), /toolExposure must be an object/);
+assert.deepEqual(getMcpServers('fresh').github.toolExposure, { 'delete_*': 'hidden', search_code: 'direct' }, 'rejected write must not change mcp.json');
+
 console.log('mcp-config.check: OK');

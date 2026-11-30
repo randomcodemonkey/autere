@@ -513,6 +513,40 @@ describe('SettingsCard codemode/mcp (pi 1.0)', () => {
     });
   });
 
+  it('saves hidden tool patterns as toolExposure and keeps non-hidden overrides', () => {
+    stub({ codemode: false, mcpServers: { github: {
+      command: 'npx',
+      exposure: 'deferred',
+      toolExposure: { 'delete_*': 'hidden', search_code: 'direct' },
+    } } }, true);
+    cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
+    cy.contains('.mcp-table tbody td', '1 hidden').should('exist');
+    cy.get('.mcp-edit').click();
+    cy.get('.modal-mcp .mcp-hidden-tools').should('have.value', 'delete_*');
+    cy.get('.modal-mcp .mcp-hidden-tools').type('{enter}list_secrets');
+    cy.contains('.modal-mcp button', 'Save server').click();
+    cy.contains('button', 'Save Settings').click();
+    cy.wrap(null).should(() => {
+      expect(savedBodyHolder.body.mcpServers.github.toolExposure).to.deep.eq({
+        search_code: 'direct',
+        'delete_*': 'hidden',
+        list_secrets: 'hidden',
+      });
+    });
+  });
+
+  it('drops toolExposure when no pattern is left', () => {
+    stub({ codemode: false, mcpServers: { github: { command: 'npx', toolExposure: { drop_me: 'hidden' } } } }, true);
+    cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
+    cy.get('.mcp-edit').click();
+    cy.get('.modal-mcp .mcp-hidden-tools').clear();
+    cy.contains('.modal-mcp button', 'Save server').click();
+    cy.contains('button', 'Save Settings').click();
+    cy.wrap(null).should(() => {
+      expect(savedBodyHolder.body.mcpServers.github).to.not.have.property('toolExposure');
+    });
+  });
+
   it('lists servers sorted by name regardless of save order', () => {
     stub({ codemode: false, mcpServers: {
       zeta: { command: 'z' },
