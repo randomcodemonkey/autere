@@ -184,7 +184,8 @@ export default function (pi: ExtensionAPI) {
 			"Create a recurring background task: a separate agent instance runs `prompt` from scratch (same tools as you, no memory of this conversation) each time `schedule` matches. Final answers land in the task's run log. Runs repeat until the task is disabled.\n\n" +
 			"Runs inherit this session's environment and workdirs. Set `once` for a single-shot operation that runs immediately and disables itself when done; omit for repeating. Pass `model` as `provider/id` from autere_find_models (omit = user's default).\n\n" +
 			"How to write `prompt`: one run must stand on its own. State what to check, how to check it with the available tools, what outcome counts as a conclusion, and what a run must do while the check is still inconclusive (usually: conclude nothing, report nothing). No ids or secrets from this conversation belong in it.\n\n" +
-			"`reportTo` picks who hears a conclusive outcome: \"current\" (this session), an explicit session id, or \"none\" (run log only). For a real target, a footer is appended to `prompt` giving the run its task id, target session id and closing steps (report via autere_send_to_session, then — for repeating tasks — autere_set_task_enabled false), so `prompt` needs no ids. A deleted report target makes the run skip the report and disable the task.\n\n" +
+			"`reportTo` picks who hears a conclusive outcome: \"current\" (this session), an explicit session id, or \"none\" (run log only). For a real target, a footer is appended to `prompt` giving the run its task id, target session id and closing steps (report via autere_send_to_session, then — for repeating tasks — autere_set_task_enabled false), so `prompt` needs no ids. The report target is granted automatically. A deleted report target makes the run skip the report and disable the task.\n\n" +
+			"`allowedSessions` grants the runs extra messaging targets beyond the report target and the creating session — use it when a run should message a well-known session on its own.\n\n" +
 			"Returns the task id and the exact prompt runs will see.",
 		parameters: Type.Object({
 			name: Type.String({ description: "Short human-readable task name, shown in the autere dashboard" }),
@@ -200,6 +201,9 @@ export default function (pi: ExtensionAPI) {
 			reportTo: Type.String({
 				description: "Where a conclusive outcome is reported: \"current\" (this session), an explicit session id, or \"none\" for no report.",
 			}),
+			allowedSessions: Type.Optional(Type.Array(Type.String(), {
+				description: "Extra session ids the runs may message (e.g. a well-known report session). The report target is always granted; unknown ids are rejected.",
+			})),
 			once: Type.Optional(Type.Boolean({
 				description: "One-off background operation: the single run starts right after creation and the task disables itself when it ends (at most one run, ever). Omit for a repeating task.",
 			})),
@@ -207,11 +211,18 @@ export default function (pi: ExtensionAPI) {
 		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
 			const target = resolveReportTarget(params.reportTo, ctx);
 			const once = params.once === true;
+			// The report target must be reachable by the run (the run may have
+			// no parent, e.g. a task created from the dashboard); grant it.
+			const allowedSessions = [...new Set([
+				...(params.allowedSessions ?? []).map((id) => String(id).trim()).filter(Boolean),
+				...(target ? [target] : []),
+			])];
 			const task = await api("POST", "/scheduler/tasks", {
 				name: params.name,
 				schedule: params.schedule,
 				prompt: params.prompt,
 				model: params.model || undefined,
+				allowedSessions: allowedSessions.length ? allowedSessions : undefined,
 				once,
 				// Runs inherit this session's environment and workdirs — the
 				// backend resolves cwd/workdirs from its own spawn state.
@@ -240,9 +251,10 @@ export default function (pi: ExtensionAPI) {
 					? "one-off: a single run, started now; the task disables itself when it ends"
 					: "a fresh agent runs the prompt each time until the task is disabled"}\n` +
 				`report target: ${target ? `session ${target}` : "none"}\n` +
-				`model: ${params.model || "(user's default model)"}\n` + runLine +
+				`model: ${params.model || "(user's default model)"}\n` +
+				`messaging: ${allowedSessions.length ? allowedSessions.map((id) => `session ${id}`).join(", ") : "creator only"}\n` + runLine +
 				`\nprompt runs will see:\n${clip(prompt, 1500)}`,
-				{ taskId: task.id, name: task.name, schedule: params.schedule, model: params.model || null, reportTo: target, once, runId },
+				{ taskId: task.id, name: task.name, schedule: params.schedule, model: params.model || null, reportTo: target, allowedSessions, once, runId },
 			);
 		},
 	});

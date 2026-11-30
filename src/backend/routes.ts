@@ -390,6 +390,21 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
   const ownsTask = (c: Ctx, task: ScheduledTask, actor: string | null): boolean =>
     canManageTask(task, actor, actor ? scheduler?.findRunBySession(c.user, actor)?.taskId : undefined);
 
+  /** Resolve a task's messaging grants to existing session ids of the user. */
+  const resolveAllowedSessions = (c: Ctx, input: any): { ids?: string[]; error?: string } => {
+    if (!Array.isArray(input.allowedSessions)) return { error: 'allowedSessions must be an array of session ids' };
+    const ids = [...new Set<string>(input.allowedSessions
+      .map((id: unknown) => typeof id === 'string' ? id.trim() : '')
+      .filter((id: string) => id.length > 0))];
+    if (ids.length > 50) return { error: 'allowedSessions must contain at most 50 sessions' };
+    for (const id of ids) {
+      if (!pm.findSession(c.user, id, new Set()) && !findSessionFileBySessionId(c.user, id)) {
+        return { error: `Unknown session in allowedSessions: ${id}` };
+      }
+    }
+    return { ids };
+  };
+
   /** Refuse a cross-session tool call the link graph does not allow. */
   const denyCrossSession = (c: Ctx, from: string, to: string, what: string): boolean => {
     if (canTalk(c.user, from, to)) return false;
@@ -2551,6 +2566,12 @@ ${text.trim()}`).catch((err) => settle(err as Error));
           sendJSON(c.res, { success: false, error: 'Task scripts require admin role' }, 403);
           return;
         }
+        let allowedSessions: string[] | undefined;
+        if (input.allowedSessions !== undefined) {
+          const check = resolveAllowedSessions(c, input);
+          if (check.error) { sendJSON(c.res, { success: false, error: check.error }, 400); return; }
+          allowedSessions = check.ids?.length ? check.ids : undefined;
+        }
         const now = Date.now();
         // Inherit the creating session's environment: when the caller (the
         // agent's schedule_task tool) passes its own session id, resolve
@@ -2596,6 +2617,7 @@ ${text.trim()}`).catch((err) => settle(err as Error));
           schedule: input.schedule.trim(),
           prompt: input.prompt,
           model: typeof input.model === 'string' && input.model.trim() ? input.model.trim() : undefined,
+          allowedSessions,
           seedScript: canRunTaskScripts(getUserRole(c.user)) && typeof input.seedScript === 'string' && input.seedScript.trim() ? input.seedScript : undefined,
           resultScript: canRunTaskScripts(getUserRole(c.user)) && typeof input.resultScript === 'string' && input.resultScript.trim() ? input.resultScript : undefined,
           enabled: input.enabled !== false,
@@ -2665,6 +2687,19 @@ ${text.trim()}`).catch((err) => settle(err as Error));
           saveLastSession: input.saveLastSession === undefined ? existing.saveLastSession : input.saveLastSession === true,
           updatedAt: Date.now(),
         };
+        // Allowed sessions: validate only when the client changes the list —
+        // the agent's PUT round-trip spreads the stored task back verbatim,
+        // and a target deleted since then must not break unrelated updates.
+        if (Array.isArray(input.allowedSessions)) {
+          const ids = [...new Set<string>(input.allowedSessions
+            .map((id: unknown) => typeof id === 'string' ? id.trim() : '')
+            .filter((id: string) => id.length > 0))];
+          if (JSON.stringify(ids) !== JSON.stringify(existing.allowedSessions ?? [])) {
+            const check = resolveAllowedSessions(c, input);
+            if (check.error) { sendJSON(c.res, { success: false, error: check.error }, 400); return; }
+            updated.allowedSessions = check.ids?.length ? check.ids : undefined;
+          }
+        }
         // Explicit workdirs: only reapplied when the client actually sends
         // them — the agent's PUT round-trip spreads the stored task back
         // verbatim, and unchanged workdirs must not re-trigger validation.

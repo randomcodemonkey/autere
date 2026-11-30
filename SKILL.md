@@ -388,7 +388,8 @@ extras/pi-janitor/     # pi extension: idle-window context cleanup. Observes
 extras/pi-autere/      # pi extension: agent-facing autere API — schedule/list/
                        # enable scheduled tasks (per-task model = provider/id from
                        # autere_find_models; currentProvider: true limits it to
-                       # the caller's provider), find sessions with their latest
+                       # the caller's provider; allowedSessions adds extra
+                       # messaging targets for the runs), find sessions with their latest
                        # messages, deliver a message to another session (an idle
                        # target is woken with a prompt; a mid-turn target gets
                        # it queued as a steer — the result reports queued:true),
@@ -398,7 +399,8 @@ extras/pi-autere/      # pi extension: agent-facing autere API — schedule/list
                        # and only within the session's messaging links: tools pass
                        # ?fromSession / body.fromSession, so find_sessions lists,
                        # send_to_session reaches and session_changes reads only the
-                       # parent, own task runs and user-paired sessions; task
+                       # parent, own task runs, the task's allowed target
+                       # sessions and user-paired sessions; task
                        # mutations are limited to tasks the session created or a
                        # live run of that task (session-links.ts, Sessions -> Edit
                        # session -> Messaging), report its own model/provider and
@@ -680,6 +682,14 @@ put the admin's tokens in every user's settings page. Writes create the env
 dir, so a user who never ran pi can still configure servers (check:
 `npx tsx src/backend/mcp-config.check.ts`). `GET` strips `env`/`headers`/
 `oauth`; stdio config is `control` inside the sandbox, `admin` otherwise.
+Hidden tools: the edit modal's "Hidden tools" field writes pi's
+`toolExposure: {"<glob>": "hidden"}` (validated in `validateMcpServer`, so a
+typo cannot make pi drop the entry). pi excludes `hidden` tools from codemode
+`searchTools()`/`ALL_TOOLS`/`describeTool()`, from `tool_search`, and from the
+model's tool set — no autere-side filtering exists, the filter IS the mcp.json
+field. Hand-written non-hidden overrides (`search_code: direct`) are preserved;
+an empty field drops the key. Applies at the next pi spawn (mcp.json is read at
+session start).
 
 ## User management
 

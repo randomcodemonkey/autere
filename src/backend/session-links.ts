@@ -2,10 +2,12 @@
  * Which sessions may talk to each other (agent tools: send_to_session,
  * find_sessions, session_changes, task mutations).
  *
- * Two edges, both symmetric and depth 1 (no transitivity):
+ * Three edges, all depth 1 (no transitivity):
  *  - parent/child: a scheduled task's run session and the session that created
  *    it (linked when the run starts)
- *  - peers: the user paired two sessions in the Sessions view
+ *  - peers: the user paired two sessions in the Sessions view (symmetric)
+ *  - targets: sessions a task's run may message (set from the task's
+ *    allowedSessions when the run starts; one-way: run -> target)
  *
  * Stored per user in the pi env next to spawn-opts.json. This is a guardrail
  * for the tools we expose to the agent, not a security boundary: the agent
@@ -18,14 +20,16 @@ import { log } from './logger.js';
 
 const LINKS_FILE = 'session-links.json';
 const MAX_PEERS = 50;
+const MAX_TARGETS = 50;
 
 interface LinkEntry {
   parent?: string;
   peers?: string[];
+  targets?: string[];
 }
 type LinkStore = Record<string, LinkEntry>;
 
-export type Relationship = 'self' | 'parent' | 'child' | 'peer';
+export type Relationship = 'self' | 'parent' | 'child' | 'peer' | 'target';
 
 function linksPath(user: string): string {
   return join(getPiEnvDir(user), LINKS_FILE);
@@ -45,8 +49,13 @@ function save(user: string, all: LinkStore): void {
   const clean: LinkStore = {};
   for (const [id, entry] of Object.entries(all)) {
     const peers = [...new Set((entry.peers ?? []).filter((p) => p && p !== id))].slice(0, MAX_PEERS);
-    if (!entry.parent && peers.length === 0) continue;
-    clean[id] = { ...(entry.parent ? { parent: entry.parent } : {}), ...(peers.length ? { peers } : {}) };
+    const targets = [...new Set((entry.targets ?? []).filter((t) => t && t !== id))].slice(0, MAX_TARGETS);
+    if (!entry.parent && peers.length === 0 && targets.length === 0) continue;
+    clean[id] = {
+      ...(entry.parent ? { parent: entry.parent } : {}),
+      ...(peers.length ? { peers } : {}),
+      ...(targets.length ? { targets } : {}),
+    };
   }
   try {
     const file = linksPath(user);
@@ -84,6 +93,20 @@ export function setPeers(user: string, id: string, peers: string[]): void {
   save(user, all);
 }
 
+/** Replace the sessions a task run may message (one-way: id -> targets). */
+export function setTargets(user: string, id: string, targets: string[] | undefined): void {
+  if (!id) return;
+  const all = load(user);
+  const wanted = [...new Set((targets ?? []).filter((t) => t && t !== id))].slice(0, MAX_TARGETS);
+  if (wanted.length > 0) {
+    all[id] = { ...(all[id] ?? {}), targets: wanted };
+  } else if (all[id]) {
+    delete all[id].targets;
+    if (!all[id].parent && !all[id].peers?.length) delete all[id];
+  }
+  save(user, all);
+}
+
 /** How `a` relates to `b`, from `a`'s point of view. null = unrelated. */
 export function relationship(user: string, a: string, b: string): Relationship | null {
   if (!a || !b) return null;
@@ -92,6 +115,7 @@ export function relationship(user: string, a: string, b: string): Relationship |
   if (all[a]?.parent === b) return 'parent';
   if (all[b]?.parent === a) return 'child';
   if (all[a]?.peers?.includes(b) || all[b]?.peers?.includes(a)) return 'peer';
+  if (all[a]?.targets?.includes(b)) return 'target';
   return null;
 }
 
@@ -121,7 +145,8 @@ export function forgetSession(user: string, id: string): void {
   for (const [other, entry] of Object.entries(all)) {
     if (entry.parent === id) delete entry.parent;
     if (entry.peers?.includes(id)) entry.peers = entry.peers.filter((p) => p !== id);
-    if (!entry.parent && !entry.peers?.length) delete all[other];
+    if (entry.targets?.includes(id)) entry.targets = entry.targets.filter((t) => t !== id);
+    if (!entry.parent && !entry.peers?.length && !entry.targets?.length) delete all[other];
   }
   save(user, all);
 }

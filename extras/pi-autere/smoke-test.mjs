@@ -201,10 +201,13 @@ try {
   assert.ok(p1.includes(`autere_send_to_session(sessionId: "s1"`), "footer names the report session");
   assert.ok(p1.includes(`autere_set_task_enabled(taskId: "task-1", enabled: false)`), "footer carries the disable step");
   assert.ok(/not available here/i.test(p1), "footer warns runs have no scheduling context");
+  assert.deepStrictEqual(state.tasks[0].allowedSessions, ["s1"], "the report target is granted automatically");
+  assert.ok(text(created).includes("messaging: session s1"), "result shows the messaging grants");
 
   // 2. reportTo none → no reporting steps in the footer
-  await run("autere_schedule_task", { name: "Beta task", schedule: "*/15 * * * *", prompt: "Do the thing.", reportTo: "none" }, ctx);
+  await run("autere_schedule_task", { name: "Beta task", schedule: "*/15 * * * *", prompt: "Do the thing.", reportTo: "none", allowedSessions: ["s1", "s1"] }, ctx);
   const p2 = state.tasks[1].prompt;
+  assert.deepStrictEqual(state.tasks[1].allowedSessions, ["s1"], "explicit grants are deduped and stored");
   assert.ok(p2.includes("no report target"), "footer says there is no report target");
   assert.ok(!p2.includes("autere_send_to_session("), "no delivery step without a report target");
 

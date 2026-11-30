@@ -92,6 +92,9 @@ function captureSchedulerPost() {
         }
         return { success: true, data: { tasks: [], runs: [] } };
       }
+      if (u.includes('/api/v1/sessions')) {
+        return { success: true, data: [{ id: 'session-2', sessionName: 'Reports' }] };
+      }
       return { success: true };
     });
   });
@@ -325,6 +328,30 @@ describe('ScheduledTasksCard', () => {
         expect(getPosted()).to.not.be.null;
         expect(getPosted().saveSession).to.equal(true);
       });
+    });
+
+    it('sends the sessions a task may message', () => {
+      const getPosted = captureSchedulerPost();
+      cy.mount(<ScheduledTasksCard sseConnected={true} />);
+      cy.get('.scheduled-new-btn').click();
+      cy.get('.scheduled-input-name').type('Report task');
+      cy.get('.scheduled-input-prompt').type('Report it');
+      cy.get('.session-peer-search').type('Reports');
+      cy.get('.session-peer-search').type('{enter}');
+      cy.get('.session-peer-chip').should('contain', 'Reports');
+      cy.get('.scheduled-save-btn').click();
+      cy.wrap(null).should(() => {
+        expect(getPosted()).to.not.be.null;
+        expect(getPosted().allowedSessions).to.deep.equal(['session-2']);
+      });
+    });
+
+    it('prefills allowed sessions when editing a task', () => {
+      stubFetch();
+      responseData = { tasks: [{ ...TASK, allowedSessions: ['session-2'] }], runs: [] };
+      cy.mount(<ScheduledTasksCard sseConnected={true} />);
+      cy.get('.scheduled-edit-btn').click();
+      cy.get('.session-peer-chip').should('contain', 'session-2');
     });
 
     it('prefills save session from a task that keeps its sessions', () => {

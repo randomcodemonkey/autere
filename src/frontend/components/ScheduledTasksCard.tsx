@@ -7,6 +7,7 @@ import { validateCron, describeCron } from '../../shared/cron';
 import type { ScheduledTask, TaskRunRecord, TaskRunLog } from '../types';
 import { canRunTaskScripts } from '../../shared/tasks';
 import { apiJSON, apiSend } from '../api';
+import { SessionPeerPicker } from './SessionModal';
 
 interface TaskModelOption {
   provider: string;
@@ -30,6 +31,7 @@ interface TaskFormState {
   resultScript: string;
   enabled: boolean;
   model: string; // '' = user's pi default
+  allowedSessions: string[]; // sessions the runs may message in addition to the creator
   saveSession: boolean;
   workdirs: string[]; // first is the cwd; [] = inherit / none
   reuseSession: boolean;
@@ -46,6 +48,7 @@ const EMPTY_FORM: TaskFormState = {
   resultScript: '',
   enabled: true,
   model: '',
+  allowedSessions: [],
   saveSession: false,
   workdirs: [],
   reuseSession: false,
@@ -77,6 +80,7 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
   const [viewLog, setViewLog] = useState<TaskRunLog | null>(null);
   const [runningTaskIds, setRunningTaskIds] = useState<Set<string>>(new Set());
   const [models, setModels] = useState<TaskModelOption[]>([]);
+  const [sessionCandidates, setSessionCandidates] = useState<{ id: string; name: string }[]>([]);
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<'lastrun' | 'name' | 'created'>('lastrun');
 
@@ -126,6 +130,7 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
       resultScript: task.resultScript || '',
       enabled: task.enabled,
       model: task.model || '',
+      allowedSessions: task.allowedSessions || [],
       saveSession: task.saveSession === true,
       workdirs: task.workdirs || [],
       reuseSession: task.reuseSession === true,
@@ -162,6 +167,7 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
           schedule: form.schedule,
           prompt: form.prompt,
           model: form.model || undefined,
+          allowedSessions: form.allowedSessions,
           ...(canUseScripts ? { seedScript: form.seedScript, resultScript: form.resultScript } : {}),
           enabled: form.enabled,
           saveSession: form.saveSession,
@@ -233,6 +239,18 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
       setError(`Failed to delete old one-off tasks: ${err}`);
     }
   }, [refresh]);
+
+  const formOpen = form !== null;
+  useEffect(() => {
+    if (!formOpen) return;
+    let cancelled = false;
+    apiJSON(API.sessions.list)
+      .then((list: any[]) => {
+        if (!cancelled) setSessionCandidates((list || []).map((s: any) => ({ id: s.id, name: s.sessionName || s.id })));
+      })
+      .catch(() => { if (!cancelled) setSessionCandidates([]); });
+    return () => { cancelled = true; };
+  }, [formOpen]);
 
   const cronErrFor = form ? validateCron(form.schedule.trim()) : null;
 
@@ -310,6 +328,23 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
                 </option>
               ))}
             </select>
+          </div>
+          <div className="settings-field">
+            <label className="settings-label">Allowed sessions</label>
+            <div className="settings-description">
+              Sessions this task's runs may message, e.g. a well-known report session.
+              Runs can always reach the session that created the task; these are extra grants.
+            </div>
+            <SessionPeerPicker
+              candidates={sessionCandidates}
+              selected={form.allowedSessions}
+              onToggle={(id, on) => setForm((prev) => prev ? {
+                ...prev,
+                allowedSessions: on
+                  ? [...new Set([...prev.allowedSessions, id])]
+                  : prev.allowedSessions.filter((s) => s !== id),
+              } : prev)}
+            />
           </div>
           {canUseScripts && <>
             <div className="settings-field">

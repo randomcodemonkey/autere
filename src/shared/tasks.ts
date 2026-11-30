@@ -16,6 +16,11 @@ export interface ScheduledTask {
   /** Optional model override for this task's runs (falls back to the
    *  scheduler's default / the user's pi default model when unset) */
   model?: string;
+  /** Extra sessions this task's runs may message (agent tools), e.g. a
+   *  well-known report session. Runs can already reach the session that
+   *  created the task; these are additional user-configured grants.
+   *  Resolved to existing session ids on save. */
+  allowedSessions?: string[];
   /** Optional shell script whose stdout is seeded into the prompt */
   seedScript?: string;
   /** Optional shell script run against the final assistant message (stdin) */
@@ -75,6 +80,13 @@ export function validateTaskInput(input: any): string | null {
   if (cronErr) return `Invalid schedule: ${cronErr}`;
   if (input.model !== undefined && input.model !== null && input.model !== '' && typeof input.model !== 'string') {
     return 'model must be a string';
+  }
+  if (input.allowedSessions !== undefined) {
+    if (!Array.isArray(input.allowedSessions)) return 'allowedSessions must be an array of session ids';
+    if (input.allowedSessions.length > 50) return 'allowedSessions must contain at most 50 sessions';
+    for (const id of input.allowedSessions) {
+      if (typeof id !== 'string' || !id.trim()) return 'allowedSessions must contain non-empty session ids';
+    }
   }
   for (const key of ['seedScript', 'resultScript'] as const) {
     if (input[key] !== undefined && input[key] !== null && input[key] !== '' && typeof input[key] !== 'string') {

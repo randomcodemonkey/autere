@@ -626,7 +626,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
  * Multi-select typeahead over sessions: type to filter, click or Enter to
  * pair, chips to remove. Used for the messaging grants in Create/Edit session.
  */
-const SessionPeerPicker: React.FC<{
+export const SessionPeerPicker: React.FC<{
   candidates: { id: string; name: string; relationship?: string | null }[];
   selected: string[];
   disabled?: boolean;
@@ -645,10 +645,6 @@ const SessionPeerPicker: React.FC<{
     document.addEventListener('mousedown', onDocDown);
     return () => document.removeEventListener('mousedown', onDocDown);
   }, [open]);
-
-  if (!candidates.length) {
-    return <div className="settings-description">No other sessions yet.</div>;
-  }
 
   const byId = new Map(candidates.map((c) => [c.id, c]));
   const q = query.trim().toLowerCase();

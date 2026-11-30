@@ -37,7 +37,7 @@ import { getUserRole } from './users.js';
 import { broadcastToUser } from './client-hub.js';
 import { canRunTaskScripts } from '../shared/tasks.js';
 import { cleanProviderError } from './error-text.js';
-import { forgetSession, linkParent } from './session-links.js';
+import { forgetSession, linkParent, setTargets } from './session-links.js';
 
 import type {
   ScheduledTask,
@@ -621,6 +621,12 @@ export class Scheduler {
           // they may message each other (parent <-> child, depth 1).
           if (active.piSessionId && task.originSessionId) {
             linkParent(user, active.piSessionId, task.originSessionId);
+          }
+          // Extra messaging grants configured on the task (e.g. a well-known
+          // report session). Replacing them on every run also revokes grants
+          // removed from the task since the reused session's last run.
+          if (active.piSessionId) {
+            setTargets(user, active.piSessionId, task.allowedSessions);
           }
           if (runSessionFile) {
             this.persistSpawnOpts?.(user, runSessionFile, { cwd: task.cwd, workdirs: task.workdirs });

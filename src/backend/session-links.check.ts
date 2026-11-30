@@ -8,7 +8,7 @@ const root = mkdtempSync(join(tmpdir(), 'autere-links-'));
 process.env.AUTERE_DIR = join(root, 'autere');
 process.env.AUTERE_PI_ENVS_DIR = join(root, 'pi-envs');
 
-const { linkParent, setPeers, relationship, canTalk, linksOf, forgetSession } = await import('./session-links.js');
+const { linkParent, setPeers, setTargets, relationship, canTalk, linksOf, forgetSession } = await import('./session-links.js');
 
 const USER = 'alice';
 const [P, C, G, X, Y] = ['parent', 'child', 'grandchild', 'other', 'third'];
@@ -46,6 +46,21 @@ assert.strictEqual(canTalk(USER, P, X), false, 'a grant is not transitive either
 setPeers(USER, X, []);
 assert.strictEqual(relationship(USER, Y, X), null, 'removed peer lost the mirror');
 assert.deepStrictEqual(linksOf(USER, X), { parent: null, children: [], peers: [] });
+
+// ── task run grants are one-way: the run may message the target ──
+setTargets(USER, C, [X, Y]);
+assert.strictEqual(relationship(USER, C, X), 'target');
+assert.strictEqual(canTalk(USER, C, X), true);
+assert.strictEqual(relationship(USER, X, C), null, 'a target does not gain a way back');
+assert.strictEqual(canTalk(USER, X, C), false);
+// replacing the list revokes removed grants
+setTargets(USER, C, [Y]);
+assert.strictEqual(canTalk(USER, C, X), false, 'removed target is no longer reachable');
+assert.strictEqual(canTalk(USER, C, Y), true);
+setTargets(USER, C, [C]);
+assert.strictEqual(canTalk(USER, C, C), true, 'a self grant is harmless');
+forgetSession(USER, Y);
+assert.strictEqual(canTalk(USER, C, Y), false, "a deleted target's grant was dropped");
 
 // ── deleting a session cleans both sides ──
 setPeers(USER, X, [Y]);
