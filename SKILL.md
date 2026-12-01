@@ -442,6 +442,12 @@ npx tsx src/backend/idle-timeout.check.ts`): `stream_delta` -> TEXT/REASONING
   `stats` -> STATE_SNAPSHOT (deduped). `turn_settled` (internal, emitted on
   agent_settled) -> RUN_FINISHED; `agent_end` cannot be used because it also
   fires between auto-retries.
+- One TEXT/REASONING message ENDs only on id change, a tool call, or run end —
+  never on a `streaming:false` snapshot, because pi re-broadcasts the finished
+  entry: ending there and reopening produced a duplicate START for the same
+  messageId (clients showed the text twice). A closed id is never reopened; a
+  snapshot that does not extend what was already sent is dropped (logged at
+  debug), since appending it would duplicate the content.
 - Runs subscribe via `UserSession.subscribe()` (in-process listener that also
   sees events when no dashboard client views the session). Ends on
   `turn_settled`; a 2 s fallback finishes if an old pi never sends it.

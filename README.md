@@ -194,7 +194,7 @@ Stream: `GET /api/v1/events` (per-user, scoped to the viewed session where appli
 | `stream_history` | full history snapshot (connect/reload) |
 | `history_upsert` | entries appended or replaced by stable id |
 | `history_remove` | entry ids removed |
-| `stream_delta` | `{role, id, text}` of the streaming entry (cumulative text; throttled client-side) |
+| `stream_delta` | `{role, id, text}` — only the NEW chunk of the streaming entry (a full snapshot arrives as `history_upsert` every 8 KB and on completion) |
 | `tool_start` / `tool_end` | tool lifecycle |
 | `models` / `sessions` / `extensions` | resource lists |
 | `navigate` | server-commanded frontend navigation |

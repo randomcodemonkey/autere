@@ -344,11 +344,22 @@ export function toAguiMessages(rawMessages: any[]): any[] {
   return out;
 }
 
+/**
+ * The part of a full snapshot not sent yet. A snapshot normally extends what we
+ * streamed; when it does not (a resumed thread whose first half predates this
+ * run) there is nothing safe to append — repeating the text would duplicate the
+ * message in the client.
+ */
+function suffix(snapshot: string, emitted: string): string {
+  return emitted && snapshot.startsWith(emitted) ? snapshot.slice(emitted.length) : (emitted ? '' : snapshot);
+}
+
 // ── Live event translation ──
 
 interface OpenStream {
   id: string;
-  sent: number;
+  /** Text already sent for this message (a snapshot sends only the suffix) */
+  emitted: string;
 }
 
 /**
@@ -359,6 +370,10 @@ interface OpenStream {
 export class AguiTranslator {
   private text: OpenStream | null = null;
   private reasoning: OpenStream | null = null;
+  /** Ids whose message already ended — AG-UI forbids a second START for one
+   *  messageId, and a late snapshot must never resurrect a finished message. */
+  private readonly closedText = new Set<string>();
+  private readonly closedReasoning = new Set<string>();
   private lastAssistantId: string | null = null;
   private lastState = '';
   private toolResults = new Set<string>();
@@ -396,12 +411,12 @@ export class AguiTranslator {
               timestamp: Date.now(),
             });
           } else if (entry?.role === 'assistant' && entry.streaming === false) {
-            // Final text can arrive without deltas (resumed/one-shot message);
-            // never lose it.
+            // A snapshot, not an end: pi re-broadcasts the final entry, and more
+            // text may still land. Closing here made a later snapshot reopen the
+            // same messageId — a duplicate message for AG-UI clients.
             if (entry.text) this.textChunk(out, { id: entry.id, text: entry.text }, true);
-            this.closeText(out);
           } else if (entry?.role === 'thinking' && entry.streaming === false) {
-            this.closeReasoning(out);
+            if (entry.text) this.reasoningChunk(out, { id: entry.id, text: entry.text }, true);
           }
         }
         break;
@@ -462,15 +477,22 @@ export class AguiTranslator {
     const id = typeof data.id === 'string' && data.id ? data.id : 'assistant';
     const text = typeof data.text === 'string' ? data.text : '';
     if (!this.text || this.text.id !== id) {
+      if (this.closedText.has(id)) return;
       this.closeText(out);
-      this.text = { id, sent: 0 };
+      this.text = { id, emitted: '' };
       this.lastAssistantId = id;
       out.push({ type: 'TEXT_MESSAGE_START', messageId: id, role: 'assistant', timestamp: Date.now() });
     }
-    const delta = full ? text.slice(this.text.sent) : text;
+    const delta = full ? suffix(text, this.text.emitted) : text;
+    if (full && !delta && text.length > this.text.emitted.length) {
+      // Our stream started mid-message (the beginning predates this run).
+      // Appending the snapshot would duplicate it in the client, so the head is
+      // simply unavailable — say so instead of corrupting the message.
+      log.http.debug(`AG-UI: snapshot for ${id} does not extend the streamed text (${this.text.emitted.length}/${text.length} chars sent)`);
+    }
     if (delta) {
       out.push({ type: 'TEXT_MESSAGE_CONTENT', messageId: id, delta, timestamp: Date.now() });
-      this.text.sent += delta.length;
+      this.text.emitted += delta;
     }
   }
 
@@ -478,25 +500,28 @@ export class AguiTranslator {
     const id = typeof data.id === 'string' && data.id ? data.id : 'reasoning';
     const text = typeof data.text === 'string' ? data.text : '';
     if (!this.reasoning || this.reasoning.id !== id) {
+      if (this.closedReasoning.has(id)) return;
       this.closeReasoning(out);
-      this.reasoning = { id, sent: 0 };
+      this.reasoning = { id, emitted: '' };
       out.push({ type: 'REASONING_MESSAGE_START', messageId: id, role: 'reasoning', timestamp: Date.now() });
     }
-    const delta = full ? text.slice(this.reasoning.sent) : text;
+    const delta = full ? suffix(text, this.reasoning.emitted) : text;
     if (delta) {
       out.push({ type: 'REASONING_MESSAGE_CONTENT', messageId: id, delta, timestamp: Date.now() });
-      this.reasoning.sent += delta.length;
+      this.reasoning.emitted += delta;
     }
   }
 
   private closeText(out: any[]): void {
     if (!this.text) return;
+    this.closedText.add(this.text.id);
     out.push({ type: 'TEXT_MESSAGE_END', messageId: this.text.id, timestamp: Date.now() });
     this.text = null;
   }
 
   private closeReasoning(out: any[]): void {
     if (!this.reasoning) return;
+    this.closedReasoning.add(this.reasoning.id);
     out.push({ type: 'REASONING_MESSAGE_END', messageId: this.reasoning.id, timestamp: Date.now() });
     this.reasoning = null;
   }

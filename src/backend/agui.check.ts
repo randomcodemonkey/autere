@@ -110,16 +110,37 @@ assert.deepEqual(out, []);
 out = tr.onEvent({ type: 'stream_delta', data: { role: 'assistant', id: 'a2', text: 'Done' } });
 assert.deepEqual(types(out), ['TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT']);
 assert.equal(out[0].messageId, 'a2');
-// Final assistant upsert without deltas must not duplicate text
+// A final snapshot is not an end: the message stays open (pi re-broadcasts the
+// entry, and closing here made a later snapshot reopen the same messageId).
 out = tr.onEvent({ type: 'history_upsert', data: [{ role: 'assistant', id: 'a2', streaming: false, text: 'Done' }] });
-assert.deepEqual(types(out), ['TEXT_MESSAGE_END']);
+assert.deepEqual(out, [], 'nothing to append, no END');
 // A snapshot that carries MORE than was streamed emits only the remainder
 out = tr.onEvent({ type: 'stream_delta', data: { role: 'assistant', id: 'a3', text: 'One' } });
-assert.equal(out[1].delta, 'One');
+// a2 was still open, so this closes it and starts a3
+assert.deepEqual(types(out), ['TEXT_MESSAGE_END', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT']);
+assert.equal(out[2].delta, 'One');
 out = tr.onEvent({ type: 'history_upsert', data: [{ role: 'assistant', id: 'a3', streaming: false, text: 'One two' }] });
-assert.deepEqual(types(out), ['TEXT_MESSAGE_CONTENT', 'TEXT_MESSAGE_END']);
+assert.deepEqual(types(out), ['TEXT_MESSAGE_CONTENT']);
 assert.equal(out[0].delta, ' two');
-assert.deepEqual(tr.close(), []);
+assert.equal(tr.close().filter((e: any) => e.type === 'TEXT_MESSAGE_END').length, 1, 'run end closes the open message');
+
+// ── regression: replaying a final snapshot must not restart the message ──
+// (observed: TEXT_MESSAGE_END then a second TEXT_MESSAGE_START for one id)
+const trReplay = new AguiTranslator(() => ({}));
+const replay = [
+  { type: 'stream_delta', data: { role: 'assistant', id: 'e17', text: 'stood. I sent a message' } },
+  { type: 'history_upsert', data: [{ role: 'assistant', id: 'e17', streaming: false, text: 'stood. I sent a message' }] },
+  { type: 'history_upsert', data: [{ role: 'assistant', id: 'e17', streaming: false, text: 'stood. I sent a message' }] },
+].flatMap((e) => trReplay.onEvent(e));
+assert.equal(replay.filter((e: any) => e.type === 'TEXT_MESSAGE_START').length, 1, 'one START per messageId');
+assert.equal(replay.filter((e: any) => e.type === 'TEXT_MESSAGE_END').length, 0, 'no END before the run ends');
+const replayText = replay.filter((e: any) => e.type === 'TEXT_MESSAGE_CONTENT').map((e: any) => e.delta).join('');
+assert.equal(replayText, 'stood. I sent a message', 'content sent once');
+// A snapshot that predates our stream cannot be appended safely: no duplicate,
+// no restart, and the message stays open.
+const before = trReplay.onEvent({ type: 'history_upsert', data: [{ role: 'assistant', id: 'e17', streaming: false, text: 'Understood. I sent a message' }] });
+assert.deepEqual(before, [], 'snapshot older than the stream adds nothing');
+assert.deepEqual(trReplay.close().filter((e: any) => e.type === 'TEXT_MESSAGE_END').length, 1);
 
 // ── translator: state snapshots are deduped ──
 const tr2 = new AguiTranslator(() => ({ streaming: true }));
