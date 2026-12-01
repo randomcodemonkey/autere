@@ -453,7 +453,11 @@ npx tsx src/backend/idle-timeout.check.ts`): `stream_delta` -> TEXT/REASONING
   `turn_settled`; a 2 s fallback finishes if an old pi never sends it.
 - Client `context` entries go to the prompt inside `<agui-run-context>`;
   inline base64 content parts are saved into the env `uploads/` dir and
-  referenced by path (images also inline to the model). Client-defined tools
+  referenced by path (images also inline to the model). A run keeps at most
+  MAX_CONTEXT_CHARS (640 000) / MAX_CONTEXT_ENTRIES (100) of context — AG-UI
+  defines no bound — and truncation is never silent: a `CUSTOM` event
+  `autere.context_truncated` carries the counts and the context block gets a
+  `NOTE: ... TRUNCATED ...` line for the agent. Client-defined tools
   and interrupts stay unsupported: pi has no frontend-tool callback.
 - Concurrent runs on one thread answer `RUN_ERROR` code `agent_busy`; client
   disconnect aborts the turn (`forwardedProps.abortOnDisconnect: false` opts

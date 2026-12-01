@@ -46,6 +46,27 @@ assert.throws(() => parseRunInput({
   messages: [{ role: 'user', content: [{ type: 'image', source: { type: 'data', mimeType: 'image/png', value: Buffer.alloc(9 * 1024 * 1024).toString('base64') } }] }],
 }), /Image too large/);
 
+assert.equal(input.contextTruncated, null, 'small context is not truncated');
+
+// ── context truncation is reported, never silent ──
+const big = parseRunInput({
+  threadId: 't', runId: 'r', messages: [{ role: 'user', content: 'x' }],
+  context: [{ description: 'a', value: 'a'.repeat(600_000) }, { description: 'b', value: 'b'.repeat(100_000) }],
+});
+assert.deepEqual(big.contextTruncated, { sentEntries: 2, sentChars: 700_000, keptEntries: 2, keptChars: 640_000 });
+assert.equal(big.context.reduce((n, c) => n + c.value.length, 0), 640_000, 'char budget enforced');
+const bigNote = formatContextBlock(big.context, big.contextTruncated);
+assert.ok(bigNote.includes('TRUNCATED'), 'agent is told the context is incomplete');
+assert.ok(bigNote.includes('640000 of 700000'), 'agent sees how much was dropped');
+assert.ok(formatPrompt(big, []).includes('TRUNCATED'), 'the note travels with the prompt');
+
+const many = parseRunInput({
+  threadId: 't', runId: 'r', messages: [{ role: 'user', content: 'x' }],
+  context: Array.from({ length: 101 }, (_, i) => ({ description: `e${i}`, value: 'v' })),
+});
+assert.deepEqual(many.contextTruncated, { sentEntries: 101, sentChars: 101, keptEntries: 100, keptChars: 100 }, 'entry cap reported');
+assert.equal(many.context.length, 100);
+
 // ── context / prompt formatting ──
 const block = formatContextBlock([{ description: 'page"<x>', value: 'state' }]);
 assert.ok(block.startsWith('<agui-run-context>'));

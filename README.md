@@ -222,7 +222,11 @@ deltas, `STATE_SNAPSHOT`, optional `MESSAGES_SNAPSHOT`, `RUN_FINISHED` or
   appended to the prompt inside `<agui-run-context>`; inline `data` content
   parts (images/documents) are saved into the session's uploads dir and
   referenced by path (images are also shown to the model), so pi's tools can
-  use them.
+  use them. One request carries at most 640 000 characters / 100 entries of
+  `context` (the AG-UI spec sets no bound); when a client sends more, autere
+  emits a `CUSTOM` event `autere.context_truncated` (`{sentEntries, sentChars,
+  keptEntries, keptChars}`) and adds a `NOTE: ... TRUNCATED ...` line to the
+  context block so the agent knows its context is incomplete.
 - **forwardedProps**: `personaId` (persona name or id from that user's
   library — binds the session's persona on new and resumed threads), `model`
   (`provider/id`, same), and for new threads only `sessionName`,

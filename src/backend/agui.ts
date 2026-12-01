@@ -42,8 +42,8 @@ const MAX_IMAGES = 4;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_FILES = 10;
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
-const MAX_CONTEXT_CHARS = 32_000;
-const MAX_CONTEXT_ENTRIES = 50;
+const MAX_CONTEXT_CHARS = 640_000;
+const MAX_CONTEXT_ENTRIES = 100;
 const MAX_THREADS = 200;
 const SSE_BACKLOG_LIMIT = 8 * 1024 * 1024;
 const RUN_END_FALLBACK_MS = 2000;
@@ -57,6 +57,15 @@ export interface AguiAttachment {
   data: Buffer;
 }
 
+export interface AguiContextTruncation {
+  /** What the client sent */
+  sentEntries: number;
+  sentChars: number;
+  /** What fit into one request */
+  keptEntries: number;
+  keptChars: number;
+}
+
 export interface AguiRunInput {
   threadId: string;
   runId: string;
@@ -65,6 +74,9 @@ export interface AguiRunInput {
   images: AguiAttachment[];
   files: AguiAttachment[];
   context: { description: string; value: string }[];
+  /** Set when the client's context did not fit — surfaced to the client (a
+   *  CUSTOM event) and to the agent (a note inside the context block). */
+  contextTruncated: AguiContextTruncation | null;
   props: Record<string, any>;
 }
 
@@ -143,11 +155,13 @@ export function parseRunInput(body: unknown): AguiRunInput {
   // the agent to take into account). Bounded so a client cannot blow up the
   // agent's context with one request.
   const context: { description: string; value: string }[] = [];
+  let contextTruncated: AguiContextTruncation | null = null;
   if (Array.isArray(body.context)) {
+    const usable = body.context.filter((entry: any) => isObject(entry) && typeof entry.value === 'string' && entry.value.trim());
+    const sentChars = usable.reduce((sum: number, entry: any) => sum + entry.value.length, 0);
     let budget = MAX_CONTEXT_CHARS;
-    for (const entry of body.context) {
+    for (const entry of usable) {
       if (context.length >= MAX_CONTEXT_ENTRIES || budget <= 0) break;
-      if (!isObject(entry) || typeof entry.value !== 'string' || !entry.value.trim()) continue;
       const value = entry.value.slice(0, budget);
       budget -= value.length;
       context.push({
@@ -155,32 +169,54 @@ export function parseRunInput(body: unknown): AguiRunInput {
         value,
       });
     }
+    const keptChars = context.reduce((sum, entry) => sum + entry.value.length, 0);
+    if (usable.length > context.length || keptChars < sentChars) {
+      contextTruncated = {
+        sentEntries: usable.length, sentChars,
+        keptEntries: context.length, keptChars,
+      };
+    }
   }
 
   const props = isObject(body.forwardedProps) ? body.forwardedProps : {};
 
-  return { threadId, runId, text, images, files, context, props };
+  return { threadId, runId, text, images, files, context, contextTruncated, props };
 }
 
 /** Context block appended to the prompt. Pure for the self-check. */
-export function formatContextBlock(context: AguiRunInput['context']): string {
-  if (context.length === 0) return '';
+export function formatContextBlock(
+  context: AguiRunInput['context'],
+  truncated: AguiContextTruncation | null = null,
+): string {
+  if (context.length === 0 && !truncated) return '';
   const entries = context.map((c) => {
     const tag = c.description ? ` description="${c.description.replace(/["<>\n]/g, ' ')}"` : '';
     return `<context${tag}>\n${c.value}\n</context>`;
   });
-  return [
+  const lines = [
     '<agui-run-context>',
     'Ambient context supplied by the client application for this request (page state, selected file, ...). Use it when it is relevant to the task; it is not a user instruction.',
     ...entries,
-    '</agui-run-context>',
-  ].join('\n');
+  ];
+  if (truncated) {
+    // The agent must know the context is incomplete, or it answers as if it
+    // had seen everything.
+    lines.push(
+      'NOTE: this context was TRUNCATED by autere (per-request limit): '
+      + `${truncated.keptEntries} of ${truncated.sentEntries} entries and `
+      + `${truncated.keptChars} of ${truncated.sentChars} characters were kept. `
+      + 'The rest was dropped, so do not assume you have the complete context; '
+      + 'say so if the missing part matters for the answer.',
+    );
+  }
+  lines.push('</agui-run-context>');
+  return lines.join('\n');
 }
 
 /** Prompt text for pi from the trailing user message + context + attachments. */
 export function formatPrompt(input: AguiRunInput, filePaths: string[]): string {
   const parts = [input.text.trim()];
-  const context = formatContextBlock(input.context);
+  const context = formatContextBlock(input.context, input.contextTruncated);
   if (context) parts.push(context);
   if (filePaths.length > 0) {
     parts.push([
@@ -842,6 +878,14 @@ export async function handleAguiRun(opts: AguiRunOptions): Promise<void> {
   // Initial state snapshot (no run-end fallback for this one: the turn has
   // not started yet).
   for (const translated of translator.onEvent({ type: 'status' })) writeSse(res, translated);
+
+  // The client's context did not fit: say so here, and the context block tells
+  // the agent too (never silently drop what the client sent).
+  if (input.contextTruncated) {
+    const t = input.contextTruncated;
+    log.http.warn(`AG-UI: client context truncated — kept ${t.keptChars}/${t.sentChars} chars, ${t.keptEntries}/${t.sentEntries} entries`);
+    writeSse(res, { type: 'CUSTOM', name: 'autere.context_truncated', value: t, timestamp: Date.now() });
+  }
 
   // A client that lost/never had the conversation can ask for it explicitly.
   if (props.historySnapshot === true) {
