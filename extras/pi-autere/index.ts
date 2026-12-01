@@ -12,6 +12,7 @@
  *   autere_send_to_session    — deliver a message to another session
  *   autere_persona            — list personas / bind one to this session
  *   autere_issue              — create/update an issue in the Issues view
+ *   autere_issues             — list/find issues, acknowledge or delete one
  *   send_notification         — OS-level notification on the user's devices
  *   agui_activity             — structured UI surface for AG-UI clients
  *
@@ -95,6 +96,10 @@ function clip(text: unknown, max: number): string {
 
 const iso = (ms: unknown): string =>
 	typeof ms === "number" && isFinite(ms) ? new Date(ms).toISOString() : String(ms ?? "unknown time");
+
+/** One line per issue: state, severity, id, when it last changed, content head. */
+const issueLine = (i: any): string =>
+	`${i.acknowledged ? "(ack)" : "(new)"} [${i.severity}] ${i.id} — updated ${iso(i.updatedAt)} — ${String(i.content ?? "").replace(/\s+/g, " ").trim().slice(0, 160)}`;
 
 function ok(text: string, details: unknown = {}) {
 	return { content: [{ type: "text" as const, text }], details };
@@ -652,6 +657,48 @@ export default function (pi: ExtensionAPI) {
 					? `Updated issue "${id}" (${issue.severity ?? params.severity}).`
 					: `Issue "${id}" already has this content — nothing changed.`;
 			return ok(text, { issue, created: res?.created === true, changed: res?.changed === true });
+		},
+	});
+
+	pi.registerTool({
+		name: "autere_issues",
+		label: "Find / acknowledge / delete issues",
+		promptSnippet: "autere_issues — list or find issues, acknowledge or delete one by id",
+		description:
+			"Work with the autere Issues view — the named notes agents write with autere_issue and the user tracks on the dashboard. Pick an `op`:\n\n" +
+			"- \"list\" — issues, most recently updated first. Pass `id` to find one issue, `acknowledged` to filter (false = still unattended).\n" +
+			"- \"acknowledge\" — mark issue `id` as seen: it leaves the user's header badge until the issue changes again. It stays in the list.\n" +
+			"- \"delete\" — remove issue `id` for good. Use it when the thing it tracked is fine again, not merely acknowledged.\n\n" +
+			"Only acknowledge or delete on the user's instruction, or when your own re-check proves the issue is resolved; otherwise report and leave the issue to the user.",
+		parameters: Type.Object({
+			op: Type.Union([
+				Type.Literal("list"), Type.Literal("acknowledge"), Type.Literal("delete"),
+			], { description: "list | acknowledge | delete" }),
+			id: Type.Optional(Type.String({ description: "Issue identifier (required for acknowledge and delete; optional filter for list)" })),
+			acknowledged: Type.Optional(Type.Boolean({ description: "list only: true = only acknowledged issues, false = only unattended ones" })),
+		}),
+		async execute(_toolCallId, params, signal) {
+			const id = String(params.id ?? "").trim();
+			if (params.op !== "list" && !id) throw new Error(`op "${params.op}" needs the issue \`id\``);
+
+			if (params.op === "list") {
+				const all: any[] = (await api("GET", "/issues", undefined, signal)) ?? [];
+				const wants = params.acknowledged;
+				const found = all.filter((i) =>
+					(!id || i.id === id) && (wants === undefined || i.acknowledged === wants));
+				const text = found.length === 0
+					? (id ? `No issue with id "${id}".` : "No issues.")
+					: found.map(issueLine).join("\n");
+				return ok(text, { issues: found });
+			}
+
+			if (params.op === "acknowledge") {
+				const issue = await api("PUT", `/issues/${encodeURIComponent(id)}`, { acknowledged: true }, signal);
+				return ok(`Acknowledged issue "${id}" (${issue?.severity ?? "unknown severity"}).`, { issue });
+			}
+
+			await api("DELETE", `/issues/${encodeURIComponent(id)}`, undefined, signal);
+			return ok(`Deleted issue "${id}".`, { deleted: id });
 		},
 	});
 

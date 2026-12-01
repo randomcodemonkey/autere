@@ -419,7 +419,9 @@ extras/pi-autere/      # pi extension: agent-facing autere API — schedule/list
                        # OS-level notification (send_notification — content ≤ 256
                        # chars, subject = session name/id, opens that session), and
                        # create/update an issue in the Issues view (autere_issue:
-                       # id + severity + markdown content; same id = same issue). The tool
+                       # id + severity + markdown content; same id = same issue)
+                       # and work with them (autere_issues: list with id /
+                       # acknowledged filters, acknowledge, delete). The tool
                        # descriptions carry the generic "keep checking until X,
                        # then report back" workflow (report + self-disable steps in
                        # a task-prompt footer); no domain wording. HTTP to this
