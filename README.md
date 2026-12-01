@@ -209,9 +209,9 @@ History entry `role` values: `user`, `assistant`, `thinking`, `toolCall`, `toolR
 AG-UI clients (CopilotKit, `HttpAgent`, any SDK) can talk to autere over
 `POST /api/v1/agui`: the request body is a `RunAgentInput`
 (`threadId`, `runId`, `messages`, `context`, `forwardedProps`) and the response
-is an SSE stream of AG-UI events (`RUN_STARTED`, text/reasoning/tool-call
-deltas, `STATE_SNAPSHOT`, optional `MESSAGES_SNAPSHOT`, `RUN_FINISHED` or
-`RUN_ERROR`).
+is an SSE stream of AG-UI events (`RUN_STARTED`, text deltas, `REASONING_START`
+/ `REASONING_MESSAGE_*` / `REASONING_END`, tool-call events, `STATE_SNAPSHOT`,
+optional `MESSAGES_SNAPSHOT`, `RUN_FINISHED` or `RUN_ERROR`).
 
 - **threadId is the conversation.** autere maps it to a pi session file
   (`~/.autere/users/<user>/agui-threads.json`). An unseen `threadId` creates a

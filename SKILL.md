@@ -482,9 +482,12 @@ npx tsx src/backend/idle-timeout.check.ts`): `stream_delta` -> TEXT/REASONING
   <= 256 000 chars) and `emitAguiActivity()` writes it to the run streaming
   that session, answering 409 when none is attached (the agent then uses
   Markdown). Requires `POST /api/v1/agui/activity` (`API.aguiActivity`).
-  Not emitted at all: `STATE_DELTA` (snapshots only), `STEP_STARTED/FINISHED`,
+  Reasoning is bracketed: `REASONING_START` before the first reasoning message
+  and `REASONING_END` when a text chunk, a tool or the run end closes the
+  phase (the message itself may stay open — pi interleaves thinking). Not
+  emitted at all: `STATE_DELTA` (snapshots only), `STEP_STARTED/FINISHED`,
   `RAW`, `SUBAGENT_STARTED/FINISHED/ERROR` (pi subagents have no event
-  surface), `REASONING_START/END` phase markers, interrupts/client tools.
+  surface), interrupts/client tools.
 - Concurrent runs on one thread answer `RUN_ERROR` code `agent_busy`; client
   disconnect aborts the turn (`forwardedProps.abortOnDisconnect: false` opts
   out). Cross-origin browser callers must use a bearer token — the CORS path

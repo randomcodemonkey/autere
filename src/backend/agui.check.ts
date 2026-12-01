@@ -111,14 +111,14 @@ assert.equal(out[1].delta, 'Hel');
 out = tr.onEvent({ type: 'stream_delta', data: { role: 'assistant', id: 'a1', text: 'lo' } });
 assert.deepEqual(types(out), ['TEXT_MESSAGE_CONTENT']);
 assert.equal(out[0].delta, 'lo');
-// Thinking opens its own reasoning stream
+// Thinking opens its own reasoning stream, bracketed by a phase
 out = tr.onEvent({ type: 'stream_delta', data: { role: 'thinking', id: 'th1', text: 'why' } });
-assert.deepEqual(types(out), ['REASONING_MESSAGE_START', 'REASONING_MESSAGE_CONTENT']);
+assert.deepEqual(types(out), ['REASONING_START', 'REASONING_MESSAGE_START', 'REASONING_MESSAGE_CONTENT']);
 // A tool call closes the open reasoning stream
 out = tr.onEvent({ type: 'tool_start', data: { id: 'c1', name: 'bash', args: { command: 'ls' } } });
-assert.deepEqual(types(out), ['TEXT_MESSAGE_END', 'REASONING_MESSAGE_END', 'TOOL_CALL_START', 'TOOL_CALL_ARGS']);
-assert.equal(out[2].toolCallName, 'bash');
-assert.equal(out[3].delta, '{"command":"ls"}');
+assert.deepEqual(types(out), ['TEXT_MESSAGE_END', 'REASONING_MESSAGE_END', 'REASONING_END', 'TOOL_CALL_START', 'TOOL_CALL_ARGS']);
+assert.equal(out[3].toolCallName, 'bash');
+assert.equal(out[4].delta, '{"command":"ls"}');
 // tool_end -> TOOL_CALL_END; result entry -> TOOL_CALL_RESULT (once)
 out = tr.onEvent({ type: 'tool_end', data: { id: 'c1' } });
 assert.deepEqual(types(out), ['TOOL_CALL_END']);
@@ -234,6 +234,67 @@ assert.equal(emitAguiActivity('alice', { sessionId: 'nope', activityType: 'a2ui'
 assert.equal(emitAguiActivity('alice', { activityType: 'a2ui', content: {} }, fakePm, writers).status, 400);
 assert.equal(emitAguiActivity('alice', { sessionId: 'sess-1', content: {} }, fakePm, writers).status, 400);
 assert.equal(emitAguiActivity('alice', { sessionId: 'sess-1', activityType: 'a2ui', content: {} }, fakePm, new Map()).status, 409, 'no live AG-UI run');
+
+// ── the first chunk (and every 8 KB chunk) of a message arrives as a
+// history_upsert snapshot, not a stream_delta: dropping those lost text ──
+const trFirst = new AguiTranslator(() => ({ streaming: true }));
+const firstEvents = [
+  // UserSession reveals the first visible content as a full snapshot
+  ...trFirst.onEvent({ type: 'history_upsert', data: [{ role: 'assistant', id: 'e25', text: 'Nice', streaming: true }] }),
+  ...trFirst.onEvent({ type: 'stream_delta', data: { role: 'assistant', id: 'e25', text: ',' } }),
+  ...trFirst.onEvent({ type: 'stream_delta', data: { role: 'assistant', id: 'e25', text: ' the' } }),
+  ...trFirst.onEvent({ type: 'stream_delta', data: { role: 'assistant', id: 'e25', text: ' bunny' } }),
+  // ... and swaps a delta for a snapshot every STREAM_SNAPSHOT_CHARS
+  ...trFirst.onEvent({ type: 'history_upsert', data: [{ role: 'assistant', id: 'e25', text: 'Nice, the bunny test', streaming: true }] }),
+  ...trFirst.onEvent({ type: 'stream_delta', data: { role: 'assistant', id: 'e25', text: '. 🐰' } }),
+];
+assert.equal(firstEvents.filter((e: any) => e.type === 'TEXT_MESSAGE_START').length, 1, 'one message');
+assert.equal(
+  firstEvents.filter((e: any) => e.type === 'TEXT_MESSAGE_CONTENT').map((e: any) => e.delta).join(''),
+  'Nice, the bunny test. 🐰',
+  'the whole message, including the snapshot-delivered head',
+);
+
+// Reasoning phases bracket their messages: START before the first message,
+// END when the block closes (a text chunk, a tool, or run end).
+const trPhase = new AguiTranslator(() => ({ streaming: true }));
+const phaseA = trPhase.onEvent({ type: 'stream_delta', data: { role: 'thinking', id: 'e50', text: 'hmm' } });
+assert.deepEqual(phaseA.map((e: any) => e.type), ['REASONING_START', 'REASONING_MESSAGE_START', 'REASONING_MESSAGE_CONTENT']);
+assert.equal(phaseA[0].messageId, 'e50');
+// A text chunk ends the PHASE but not the reasoning message (pi may interleave
+// more thinking; a closed messageId is never reopened).
+const phaseB = trPhase.onEvent({ type: 'stream_delta', data: { role: 'assistant', id: 'e51', text: 'answer' } });
+assert.deepEqual(phaseB.map((e: any) => e.type), ['REASONING_END', 'TEXT_MESSAGE_START', 'TEXT_MESSAGE_CONTENT']);
+assert.equal(phaseB[0].messageId, 'e50');
+// Reasoning resumed with the same id reopens the bracket, no second message.
+const phaseB2 = trPhase.onEvent({ type: 'stream_delta', data: { role: 'thinking', id: 'e50', text: '! more' } });
+assert.deepEqual(phaseB2.map((e: any) => e.type), ['REASONING_START', 'REASONING_MESSAGE_CONTENT']);
+assert.equal(phaseB2[0].messageId, 'e50');
+// A later reasoning block opens a NEW phase and closes the previous message.
+const phaseC = trPhase.onEvent({ type: 'stream_delta', data: { role: 'thinking', id: 'e52', text: 'again' } });
+assert.deepEqual(phaseC.map((e: any) => e.type), ['REASONING_MESSAGE_END', 'REASONING_END', 'REASONING_START', 'REASONING_MESSAGE_START', 'REASONING_MESSAGE_CONTENT']);
+assert.equal(phaseC[2].messageId, 'e52');
+// Run end closes an open phase exactly once.
+const closedPhase = trPhase.close().map((e: any) => e.type);
+assert.deepEqual(closedPhase, ['TEXT_MESSAGE_END', 'REASONING_MESSAGE_END', 'REASONING_END']);
+
+// The same for the first thinking chunk of a reasoning block.
+const trThink = new AguiTranslator(() => ({ streaming: true }));
+const thinking = [
+  ...trThink.onEvent({ type: 'history_upsert', data: [{ role: 'thinking', id: 'e30', text: 'check', streaming: true }] }),
+  ...trThink.onEvent({ type: 'stream_delta', data: { role: 'thinking', id: 'e30', text: 'ing' } }),
+];
+assert.equal(thinking.filter((e: any) => e.type === 'REASONING_MESSAGE_CONTENT').map((e: any) => e.delta).join(''), 'checking');
+
+// A snapshot for an already-closed message never reopens it.
+const trClosed = new AguiTranslator(() => ({ streaming: true }));
+trClosed.onEvent({ type: 'stream_delta', data: { role: 'assistant', id: 'e40', text: 'done' } });
+trClosed.onEvent({ type: 'tool_start', data: { id: 't1', name: 'bash', cmd: 'ls' } });
+assert.deepEqual(
+  trClosed.onEvent({ type: 'history_upsert', data: [{ role: 'assistant', id: 'e40', text: 'done more', streaming: false }] }).filter((e: any) => e.type.startsWith('TEXT_MESSAGE')),
+  [],
+  'a closed messageId is never reopened by a snapshot',
+);
 
 // ── forwardedProps.model: provider/model-id ──
 assert.deepEqual(parseModelRef('9router/glm-5.3-flash'), { provider: '9router', modelId: 'glm-5.3-flash' });

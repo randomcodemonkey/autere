@@ -416,6 +416,9 @@ interface OpenStream {
 export class AguiTranslator {
   private text: OpenStream | null = null;
   private reasoning: OpenStream | null = null;
+  /** Id of the open reasoning PHASE (REASONING_START..REASONING_END), which
+   *  brackets one or more reasoning messages. */
+  private reasoningPhase: string | null = null;
   /** Ids whose message already ended — AG-UI forbids a second START for one
    *  messageId, and a late snapshot must never resurrect a finished message. */
   private readonly closedText = new Set<string>();
@@ -456,12 +459,15 @@ export class AguiTranslator {
               role: 'tool',
               timestamp: Date.now(),
             });
-          } else if (entry?.role === 'assistant' && entry.streaming === false) {
-            // A snapshot, not an end: pi re-broadcasts the final entry, and more
-            // text may still land. Closing here made a later snapshot reopen the
-            // same messageId — a duplicate message for AG-UI clients.
+          } else if (entry?.role === 'assistant') {
+            // Snapshots count while streaming too: UserSession reveals the
+            // first visible chunk of a message as a snapshot (not a delta) and
+            // swaps a delta for one every 8 KB, so ignoring streaming
+            // snapshots dropped exactly those characters. A snapshot is TEXT,
+            // never an end/close — closing here made a later snapshot reopen
+            // the same messageId (duplicate message for AG-UI clients).
             if (entry.text) this.textChunk(out, { id: entry.id, text: entry.text }, true);
-          } else if (entry?.role === 'thinking' && entry.streaming === false) {
+          } else if (entry?.role === 'thinking') {
             if (entry.text) this.reasoningChunk(out, { id: entry.id, text: entry.text }, true);
           }
         }
@@ -522,6 +528,10 @@ export class AguiTranslator {
   private textChunk(out: any[], data: any, full: boolean): void {
     const id = typeof data.id === 'string' && data.id ? data.id : 'assistant';
     const text = typeof data.text === 'string' ? data.text : '';
+    // The model switched to answering: the reasoning PHASE is over. The
+    // reasoning message itself stays open — pi may interleave more thinking,
+    // and closing it here would drop those chunks (closed ids never reopen).
+    if (text) this.endReasoningPhase(out);
     if (!this.text || this.text.id !== id) {
       if (this.closedText.has(id)) return;
       this.closeText(out);
@@ -549,13 +559,24 @@ export class AguiTranslator {
       if (this.closedReasoning.has(id)) return;
       this.closeReasoning(out);
       this.reasoning = { id, emitted: '' };
+      this.openReasoningPhase(out, id);
       out.push({ type: 'REASONING_MESSAGE_START', messageId: id, role: 'reasoning', timestamp: Date.now() });
+    } else {
+      // Reasoning resumed after an interleaved text block: reopen the bracket.
+      this.openReasoningPhase(out, id);
     }
     const delta = full ? suffix(text, this.reasoning.emitted) : text;
     if (delta) {
       out.push({ type: 'REASONING_MESSAGE_CONTENT', messageId: id, delta, timestamp: Date.now() });
       this.reasoning.emitted += delta;
     }
+  }
+
+  /** Open the REASONING_START..REASONING_END bracket (idempotent). */
+  private openReasoningPhase(out: any[], id: string): void {
+    if (this.reasoningPhase) return;
+    this.reasoningPhase = id;
+    out.push({ type: 'REASONING_START', messageId: id, timestamp: Date.now() });
   }
 
   private closeText(out: any[]): void {
@@ -570,6 +591,14 @@ export class AguiTranslator {
     this.closedReasoning.add(this.reasoning.id);
     out.push({ type: 'REASONING_MESSAGE_END', messageId: this.reasoning.id, timestamp: Date.now() });
     this.reasoning = null;
+    this.endReasoningPhase(out);
+  }
+
+  /** Close the REASONING_START..REASONING_END bracket (idempotent). */
+  private endReasoningPhase(out: any[]): void {
+    if (!this.reasoningPhase) return;
+    out.push({ type: 'REASONING_END', messageId: this.reasoningPhase, timestamp: Date.now() });
+    this.reasoningPhase = null;
   }
 }
 
