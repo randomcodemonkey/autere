@@ -104,7 +104,7 @@ export const ApiTokensSection: React.FC = () => {
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } }}
             onChange={(e) => setName(e.target.value)}
           />
-          <button className="btn btn-primary sortable-list-add-btn" type="button" disabled={!name.trim()} onClick={create}>
+          <button className="btn btn-primary btn-row sortable-list-add-btn" type="button" disabled={!name.trim()} onClick={create}>
             Create
           </button>
         </div>

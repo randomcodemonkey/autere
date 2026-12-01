@@ -766,6 +766,35 @@ push-subscriptions.json — Web Push, issues.json — agent-created issues), `~/
   focus loss mid-tap, and set `-webkit-text-size-adjust: 100%` is already in
   place (don't reintroduce landscape font inflation).
 
+### Frontend styling (mandatory)
+
+One stylesheet — `src/frontend/styles.scss` — over four token themes
+(`src/frontend/themes/*.scss`). **There is no CSS framework.** Never emit
+Bootstrap/Tailwind-style classes (`text-bg-warning`, `d-none`, `items-center`,
+`btn btn-primary` from Bootstrap markup): nothing defines them, the element
+renders unstyled, and that is worse than a slightly wrong style.
+
+Reuse the existing primitives instead of inventing styles:
+
+| Intent | Class |
+| --- | --- |
+| Chip / pill label | `badge` + `success` `danger` `warning` `info` (`pulse` = live) |
+| Block button (form, modal footer) | `btn btn-primary` / `-info` / `-danger` / `-warning` / `-abort` / `-compact` / `-default` |
+| Inline button (toolbar, action row) | `btn btn-row btn-<variant>` |
+| Dense inline button (table row, list action) | `btn btn-sm btn-<variant>` |
+| Table | `<table class="data-table">`; cells get `data-label` for the mobile card layout |
+| Input in a table / settings card | `settings-input` |
+
+Rules:
+
+- Colours, borders, radii and spacing come from `var(--c-*)` tokens — no raw
+  hex/rgb values — so all four themes keep working (check midnight and light).
+- A new look is a new modifier next to the existing ones in `styles.scss`
+  (e.g. `.badge.accent { ... }`), never a one-off rule on a page class.
+- Page-local classes predating this vocabulary (`.changes-badge`,
+  `.skills-badge`, `.status-badge`, `.models-default-badge`) are grandfathered:
+  don't copy them into new UI.
+
 ### HTTP API conventions (mandatory, every change)
 
 The API is versioned under **`/api/v1`** and documented with OpenAPI 3.

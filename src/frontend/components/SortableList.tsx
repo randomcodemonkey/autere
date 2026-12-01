@@ -185,7 +185,7 @@ export function SortableList({
           disabled={disabled}
         />
         <button
-          className={`btn btn-${addButtonVariant} sortable-list-add-btn`}
+          className={`btn btn-row btn-${addButtonVariant} sortable-list-add-btn`}
           onClick={handleAdd}
           disabled={disabled || !newItem.trim()}
           type="button"

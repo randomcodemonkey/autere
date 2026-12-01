@@ -286,7 +286,7 @@ const FolderIgnoreAdd: React.FC<{ onAdd: (path: string) => void; items: FolderIg
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }}
         onChange={(e) => setPath(e.target.value)}
       />
-      <button className="btn btn-primary sortable-list-add-btn" type="button" disabled={!path.trim()} onClick={submit}>
+      <button className="btn btn-primary btn-row sortable-list-add-btn" type="button" disabled={!path.trim()} onClick={submit}>
         Add folder
       </button>
     </div>
