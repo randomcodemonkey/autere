@@ -1,7 +1,7 @@
 // Self-check for the AG-UI adapter's pure translation logic.
 // Run: npx tsx src/backend/agui.check.ts
 import assert from 'node:assert';
-import { AguiInputError, AguiTranslator, formatContextBlock, formatPrompt, parseRunInput, toAguiMessages } from './agui.js';
+import { AguiInputError, AguiTranslator, buildActivityEvent, emitAguiActivity, formatContextBlock, formatPrompt, parseModelRef, parseRunInput, toAguiMessages } from './agui.js';
 import { findPersona } from './personas.js';
 
 // ── parseRunInput: trailing user message, text parts, attachments ──
@@ -185,5 +185,65 @@ assert.equal(findPersona(library, '  repowarden  ')?.name, 'Repowarden', 'trimme
 assert.equal(findPersona(library, 'nope'), undefined);
 assert.equal(findPersona(library, ''), undefined);
 
+
+// ── agent-emitted activity events (agui_activity tool -> AG-UI stream) ──
+const actSnap = buildActivityEvent({ activityType: 'a2ui', content: { surface: { id: 's1' } } });
+assert.equal(actSnap.type, 'ACTIVITY_SNAPSHOT');
+assert.equal(actSnap.activityType, 'a2ui');
+assert.equal(actSnap.messageId, 'a2ui', 'messageId defaults to the activityType so re-sends replace');
+assert.equal(actSnap.replace, true);
+assert.deepEqual(actSnap.content, { surface: { id: 's1' } });
+
+assert.equal(buildActivityEvent({ activityType: 'a2ui', messageId: 'surface-1', content: {}, replace: false }).replace, false);
+assert.equal(buildActivityEvent({ activityType: 'a2ui', messageId: 'surface-1', content: {} }).messageId, 'surface-1');
+
+const delta = buildActivityEvent({ activityType: 'a2ui', patch: [{ op: 'replace', path: '/x', value: 1 }] });
+assert.equal(delta.type, 'ACTIVITY_DELTA');
+assert.deepEqual(delta.patch, [{ op: 'replace', path: '/x', value: 1 }]);
+assert.equal('content' in delta, false);
+
+// A patch wins over content (one event, not two)
+assert.equal(buildActivityEvent({ activityType: 'a2ui', content: {}, patch: [{ op: 'remove', path: '/x' }] }).type, 'ACTIVITY_DELTA');
+
+assert.throws(() => buildActivityEvent({ content: {} }), /activityType is required/);
+assert.throws(() => buildActivityEvent({ activityType: 'x' }), /content .* or patch/);
+assert.throws(() => buildActivityEvent({ activityType: 'x', content: 'nope' }), /content must be a JSON object/);
+assert.throws(() => buildActivityEvent({ activityType: 'x', patch: ['nope'] }), /array of JSON Patch operation objects/);
+assert.throws(() => buildActivityEvent({ activityType: 'x'.repeat(101), content: {} }), /longer than 100/);
+assert.throws(() => buildActivityEvent({ activityType: 'x', content: { big: 'y'.repeat(256_001) } }), /limit is 256000/);
+
+// ── emitAguiActivity: only a live run receives an activity ──
+const sessionFile = '/env/sessions/abc.jsonl';
+const fakePm: any = { findSession: (user: string, id: string) => (id === 'sess-1' ? { sessionFile } : null) };
+const written: any[] = [];
+const writers = new Map<string, any>([
+  ['alice::thread-1', { user: 'alice', file: '/elsewhere/sessions/other.jsonl', write: (e: any) => written.push(['wrong', e]) }],
+  ['alice::thread-2', { user: 'alice', file: sessionFile, write: (e: any) => written.push(['right', e]) }],
+]);
+
+const delivered = emitAguiActivity('alice', { sessionId: 'sess-1', activityType: 'a2ui', content: { v: 1 } }, fakePm, writers);
+assert.equal(delivered.status, 200);
+assert.equal(delivered.data.delivered, true);
+assert.equal(delivered.data.threadId, 'thread-2', 'the run streaming this session, not another thread');
+assert.equal(written.length, 1, 'only one run receives the event');
+assert.equal(written[0][0], 'right');
+assert.equal(written[0][1].type, 'ACTIVITY_SNAPSHOT');
+
+assert.equal(emitAguiActivity('bob', { sessionId: 'sess-1', activityType: 'a2ui', content: {} }, fakePm, writers).status, 409, "another user's run never receives it");
+assert.equal(emitAguiActivity('alice', { sessionId: 'nope', activityType: 'a2ui', content: {} }, fakePm, writers).status, 404);
+assert.equal(emitAguiActivity('alice', { activityType: 'a2ui', content: {} }, fakePm, writers).status, 400);
+assert.equal(emitAguiActivity('alice', { sessionId: 'sess-1', content: {} }, fakePm, writers).status, 400);
+assert.equal(emitAguiActivity('alice', { sessionId: 'sess-1', activityType: 'a2ui', content: {} }, fakePm, new Map()).status, 409, 'no live AG-UI run');
+
+// ── forwardedProps.model: provider/model-id ──
+assert.deepEqual(parseModelRef('9router/glm-5.3-flash'), { provider: '9router', modelId: 'glm-5.3-flash' });
+assert.deepEqual(parseModelRef(' github-copilot/gpt-6-luna '), { provider: 'github-copilot', modelId: 'gpt-6-luna' });
+// The model id may contain slashes; only the first segment is the provider.
+assert.deepEqual(parseModelRef('9router/anthropic/claude-sonnet-5'), { provider: '9router', modelId: 'anthropic/claude-sonnet-5' });
+assert.equal(parseModelRef('no-provider'), null);
+assert.equal(parseModelRef('/leading'), null);
+assert.equal(parseModelRef('trailing/'), null);
+assert.equal(parseModelRef(''), null);
+assert.equal(parseModelRef(undefined), null);
 
 console.log('agui.check: OK');

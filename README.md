@@ -238,9 +238,20 @@ deltas, `STATE_SNAPSHOT`, optional `MESSAGES_SNAPSHOT`, `RUN_FINISHED` or
   session), `historySnapshot: true` (emit a `MESSAGES_SNAPSHOT` of the stored
   conversation), and `abortOnDisconnect: false` (keep the turn running when
   the client aborts).
-- **Not supported:** client-defined `tools` (pi has no frontend-tool callback)
-  and human-in-the-loop interrupts. These are protocol-level gaps in pi, not
-  in autere.
+- **Activity events (structured UI).** AG-UI 1.0 activity events carry
+  rich surfaces a chat transcript renders badly — tables, charts, A2UI
+  components. The agent emits them with the `agui_activity` tool
+  (`activityType`, `content` -> `ACTIVITY_SNAPSHOT`, or `patch` -> RFC 6902
+  `ACTIVITY_DELTA`), which posts to `POST /api/v1/agui/activity` and is
+  written into the live run's stream. `messageId` defaults to the
+  `activityType`, so re-sending the same surface replaces it instead of
+  stacking. Activity events live inside a run: with no AG-UI client attached
+  the tool gets `409` and falls back to Markdown.
+- **Not supported:** client-defined `tools` (pi has no frontend-tool callback),
+  human-in-the-loop interrupts (`resume`/`interrupts`), `STATE_DELTA` (state
+  is only ever snapshotted), `STEP_*` and `RAW` events, and `SUBAGENT_*`
+  attribution (pi runs subagents inside one process, with no event surface).
+  These are protocol-level gaps in pi, not in autere.
 
 ```bash
 curl -N http://localhost:3456/api/v1/agui \

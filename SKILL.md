@@ -467,6 +467,24 @@ npx tsx src/backend/idle-timeout.check.ts`): `stream_delta` -> TEXT/REASONING
   `autere.context_truncated` carries the counts and the context block gets a
   `NOTE: ... TRUNCATED ...` line for the agent. Client-defined tools
   and interrupts stay unsupported: pi has no frontend-tool callback.
+- `forwardedProps.model` is `provider/model-id` (`parseModelRef`, model ids
+  may contain slashes) and is applied through `session.setSessionModel` only
+  after `session.waitForModel` confirms pi's catalog has it — a fresh process
+  loads its catalog asynchronously and an immediate `rpc.setModel` is rejected,
+  which used to leave the run on the default model. Unknown/malformed values
+  are 400s that list the available models; a rejected model on a brand-new
+  thread terminates and deletes that session so no empty entry is left behind.
+- Activity events (`ACTIVITY_SNAPSHOT`/`ACTIVITY_DELTA`) exist because pi
+  cannot inject events into its own stream. `runWriters` (user+thread -> that
+  run's SSE writer, matched by session-file basename) is the only ingress:
+  `buildActivityEvent()` validates an `agui_activity` tool call (content ->
+  snapshot, `patch` -> delta, `messageId` defaults to `activityType`, payload
+  <= 256 000 chars) and `emitAguiActivity()` writes it to the run streaming
+  that session, answering 409 when none is attached (the agent then uses
+  Markdown). Requires `POST /api/v1/agui/activity` (`API.aguiActivity`).
+  Not emitted at all: `STATE_DELTA` (snapshots only), `STEP_STARTED/FINISHED`,
+  `RAW`, `SUBAGENT_STARTED/FINISHED/ERROR` (pi subagents have no event
+  surface), `REASONING_START/END` phase markers, interrupts/client tools.
 - Concurrent runs on one thread answer `RUN_ERROR` code `agent_busy`; client
   disconnect aborts the turn (`forwardedProps.abortOnDisconnect: false` opts
   out). Cross-origin browser callers must use a bearer token — the CORS path

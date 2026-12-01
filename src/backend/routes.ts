@@ -44,7 +44,7 @@ import { getPiEnvDir, ensurePiEnv, resolveSandboxImage, validateSandboxImage } f
 import { findPersona, listPersonas, savePersonas, validatePersona, setActivePersona, getActivePersona, getGlobalPrompt, setGlobalPrompt, type Persona } from './personas.js';
 import { buildStreamHistoryFromMessages, readAllMessageEntries, readMessageEntries, readTailMessageEntries } from './stream-history.js';
 import { appendSessionInfo, findSessionFileBySessionId } from './sessions.js';
-import { handleAguiRun } from './agui.js';
+import { emitAguiActivity, handleAguiRun } from './agui.js';
 import { corsAllowOrigin, corsHeaders, corsMethods } from './cors.js';
 
 // pi --version, resolved once per backend process (cached — the binary does
@@ -1796,6 +1796,28 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         pm,
         validateWorkdirs,
       });
+    },
+  });
+
+  // ── Agent-emitted AG-UI activity events ──
+  route({
+    method: 'POST', path: API.aguiActivity, template: `${API_PREFIX}/agui/activity`,
+    role: 'chat', tag: 'AG-UI',
+    summary: 'Deliver an agent-emitted AG-UI ACTIVITY_SNAPSHOT (content) or ACTIVITY_DELTA (patch) to the client streaming a session (body: sessionId, activityType, content|patch, messageId?, replace?). 409 when no AG-UI run is attached, 404 for an unknown session.',
+    handler: async (c) => {
+      let body: any;
+      try {
+        body = await readBody(c.req);
+      } catch (err: any) {
+        sendJSON(c.res, { success: false, error: err?.message || 'Invalid JSON body' }, err?.statusCode || 400);
+        return;
+      }
+      const result = emitAguiActivity(c.user, body, pm);
+      if (result.error) {
+        sendJSON(c.res, { success: false, error: result.error }, result.status);
+        return;
+      }
+      sendJSON(c.res, { success: true, data: result.data });
     },
   });
 

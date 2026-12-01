@@ -13,6 +13,7 @@
  *   autere_persona            — list personas / bind one to this session
  *   autere_issue              — create/update an issue in the Issues view
  *   send_notification         — OS-level notification on the user's devices
+ *   agui_activity             — structured UI surface for AG-UI clients
  *
  * Transport: HTTP against the autere backend, authenticated with the token
  * the backend writes to <pi env>/autere-agent.json when it prepares the env
@@ -74,7 +75,11 @@ async function api(method: string, path: string, body?: unknown, signal?: AbortS
 	}
 	let data: any = null;
 	try { data = await res.json(); } catch { /* non-JSON error body */ }
-	if (!res.ok) throw new Error(`${method} ${path} → ${res.status}: ${data?.error || res.statusText || "request failed"}`);
+	if (!res.ok) {
+		const error: any = new Error(`${method} ${path} → ${res.status}: ${data?.error || res.statusText || "request failed"}`);
+		error.status = res.status;
+		throw error;
+	}
 	return data && typeof data === "object" && "data" in data ? data.data : data;
 }
 
@@ -678,6 +683,45 @@ export default function (pi: ExtensionAPI) {
 				});
 			}
 			return ok(`Notification sent to the subscribed devices (subject: ${res.subject ?? sessionId}).`, { delivered: true, subject: res.subject ?? sessionId });
+		},
+	});
+
+	pi.registerTool({
+		name: "agui_activity",
+		label: "Emit AG-UI activity",
+		promptSnippet: "agui_activity — emit an AG-UI ACTIVITY_SNAPSHOT/ACTIVITY_DELTA (structured UI) to an AG-UI client",
+		description:
+			"Emit a structured ACTIVITY into an AG-UI client's run stream (AG-UI 1.0 activity events). Use it when the client renders something richer than a chat transcript — a table, chart, canvas or A2UI surface — instead of formatting it as Markdown.\n\n" +
+			"`activityType` names the renderer the client must have (the client maps it to a component); ask the client's author which type it expects when unsure. `content` is the JSON payload of an ACTIVITY_SNAPSHOT; `patch` is an array of RFC 6902 operations and becomes an ACTIVITY_DELTA applied to the activity already shown. `messageId` (default: the activityType) identifies one surface: sending the same messageId again REPLACES it, so a dashboard that updates in place should keep the id stable and pass `replace: false` only when the first snapshot must win.\n\n" +
+			"Activity events live inside a running AG-UI stream: if no AG-UI client is attached to this session (dashboard-only, or between runs) the call reports 409 and nothing is shown — then fall back to Markdown rather than describing the surface you meant to send.",
+		parameters: Type.Object({
+			activityType: Type.String({ description: "Renderer name the client maps to a component, e.g. \"a2ui\" or \"MOON_PHASES\" (<= 100 chars)" }),
+			content: Type.Optional(Type.Record(Type.String(), Type.Any(), { description: "ACTIVITY_SNAPSHOT payload — a JSON object" })),
+			patch: Type.Optional(Type.Array(Type.Record(Type.String(), Type.Any()), { description: "ACTIVITY_DELTA payload — RFC 6902 operations applied to the existing activity" })),
+			messageId: Type.Optional(Type.String({ description: "Identifies one activity surface; defaults to activityType" })),
+			replace: Type.Optional(Type.Boolean({ description: "Snapshot only: replace an existing activity with this messageId (default true)" })),
+		}),
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const sessionId = currentSessionId(ctx);
+			if (!sessionId) throw new Error("session id is unavailable here — AG-UI activity needs the calling session");
+			const body: Record<string, unknown> = { sessionId, activityType: params.activityType };
+			if (params.content !== undefined) body.content = params.content;
+			if (params.patch !== undefined) body.patch = params.patch;
+			if (params.messageId) body.messageId = params.messageId;
+			if (params.replace !== undefined) body.replace = params.replace;
+			let res: any;
+			try {
+				res = await api("POST", "/agui/activity", body, signal);
+			} catch (err: any) {
+				if (err?.status === 409) {
+					return ok("NOT delivered: no AG-UI client is streaming this session, so activity events have nowhere to go — present the content as Markdown instead.", { delivered: false, reason: String(err.message) });
+				}
+				throw err;
+			}
+			if (!res?.delivered) {
+				return ok(`NOT delivered: ${res?.reason ?? "the backend did not confirm delivery"} — use Markdown instead.`, { delivered: false });
+			}
+			return ok(`Delivered ${res.type} "${res.messageId}" (activityType ${params.activityType}) to the AG-UI client.`, res);
 		},
 	});
 }

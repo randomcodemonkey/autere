@@ -54,6 +54,7 @@ export const API = {
 
   /** AG-UI protocol endpoint: POST a RunAgentInput, get the run as SSE. */
   agui: `${P}/agui`,
+  aguiActivity: `${P}/agui/activity`,
 
   sessions: {
     list: `${P}/sessions`,

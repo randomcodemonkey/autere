@@ -24,7 +24,7 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createHash } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs';
-import { join, sep } from 'path';
+import { basename, join, sep } from 'path';
 import { USER_SETTINGS_DIR } from './constants.js';
 import { getPiEnvDir } from './pi-env.js';
 import { findPersona, listPersonas, setActivePersona } from './personas.js';
@@ -612,6 +612,16 @@ function startSse(res: ServerResponse): void {
  *  two requests both reading `isStreaming === false` for the same thread. */
 const activeRuns = new Set<string>();
 
+/** Live runs' SSE writers, keyed by user+thread and findable by the pi session
+ *  file they stream. This is the only path from an agent INTO the stream: pi
+ *  has no event-injection API, so agent tools (agui_activity) post to the
+ *  backend and land here. */
+const runWriters = new Map<string, { user: string; file: string; write: (event: any) => void }>();
+
+/** Largest ACTIVITY payload an agent may push into a live stream (serialized
+ *  JSON). AG-UI sets no bound; this is a local guard against a runaway tool. */
+const MAX_ACTIVITY_CHARS = 256_000;
+
 /** One run: owns the SSE response, the subscription and the lifecycle. */
 export async function handleAguiRun(opts: AguiRunOptions): Promise<void> {
   const { user, req, res, pm } = opts;
@@ -693,7 +703,10 @@ export async function handleAguiRun(opts: AguiRunOptions): Promise<void> {
   }
 
   const runKey = `${user}::${input.threadId}`;
-  const releaseRun = () => { activeRuns.delete(runKey); };
+  const releaseRun = () => {
+    activeRuns.delete(runKey);
+    runWriters.delete(runKey);
+  };
   if (activeRuns.has(runKey)) {
     startSse(res);
     writeSse(res, { type: 'RUN_STARTED', threadId: input.threadId, runId: input.runId, timestamp: Date.now() });
@@ -738,6 +751,7 @@ export async function handleAguiRun(opts: AguiRunOptions): Promise<void> {
   }
 
   bindThread(user, input.threadId, { sessionFile: file, sessionId });
+  runWriters.set(runKey, { user, file, write: (event) => writeSse(res, event) });
 
   // An explicit persona/model applies to new and resumed threads; the name is
   // first-run only (it is the session's identity, not a per-run setting).
@@ -985,6 +999,88 @@ export async function handleAguiRun(opts: AguiRunOptions): Promise<void> {
     log.http.error('AG-UI prompt failed:', err);
     finishError(err?.message || 'Prompt failed');
   }
+}
+
+// ── Agent-emitted activity events (ACTIVITY_SNAPSHOT / ACTIVITY_DELTA) ──
+
+export interface AguiActivityRequest {
+  sessionId?: unknown;
+  activityType?: unknown;
+  messageId?: unknown;
+  content?: unknown;
+  patch?: unknown;
+  replace?: unknown;
+}
+
+/**
+ * Turn an `agui_activity` tool call into the AG-UI event it asks for: a
+ * `patch` (RFC 6902) makes it an ACTIVITY_DELTA, a `content` object an
+ * ACTIVITY_SNAPSHOT. `messageId` defaults to the activityType, so repeated
+ * snapshots of one surface replace it instead of stacking up new activities.
+ * Pure — the caller resolves which live run to write to.
+ */
+export function buildActivityEvent(body: AguiActivityRequest): any {
+  const activityType = typeof body?.activityType === 'string' ? body.activityType.trim() : '';
+  if (!activityType) throw new AguiInputError('activityType is required');
+  if (activityType.length > 100) throw new AguiInputError('activityType is longer than 100 characters');
+  if ([...activityType].some((ch) => ch < ' ')) throw new AguiInputError('activityType contains control characters');
+
+  const messageId = typeof body?.messageId === 'string' && body.messageId.trim()
+    ? body.messageId.trim().slice(0, 200)
+    : activityType;
+
+  const payload: any = Array.isArray(body?.patch) ? body.patch : body?.content;
+  if (payload === undefined || payload === null) {
+    throw new AguiInputError('content (an object) or patch (an array of JSON Patch operations) is required');
+  }
+  const isDelta = Array.isArray(body?.patch);
+  if (isDelta ? !payload.every(isObject) : !isObject(payload)) {
+    throw new AguiInputError(isDelta ? 'patch must be an array of JSON Patch operation objects' : 'content must be a JSON object');
+  }
+  const size = JSON.stringify(payload).length;
+  if (size > MAX_ACTIVITY_CHARS) {
+    throw new AguiInputError(`activity payload is ${size} characters — the limit is ${MAX_ACTIVITY_CHARS}`);
+  }
+
+  const base = { messageId, activityType, timestamp: Date.now() };
+  return isDelta
+    ? { type: 'ACTIVITY_DELTA', ...base, patch: payload }
+    : { type: 'ACTIVITY_SNAPSHOT', ...base, content: payload, replace: body?.replace !== false };
+}
+
+/**
+ * Deliver an agent-emitted activity to the AG-UI client streaming this
+ * session. Activity events live inside a run's stream, so a session with no
+ * AG-UI client attached (dashboard-only, or between runs) is a 409 — the agent
+ * should fall back to Markdown rather than pretend the surface was rendered.
+ */
+export function emitAguiActivity(
+  user: string,
+  body: AguiActivityRequest,
+  pm: ProcessManager,
+  writers: Map<string, { user: string; file: string; write: (event: any) => void }> = runWriters,
+): { status: number; error?: string; data?: any } {
+  const ref = typeof body?.sessionId === 'string' ? body.sessionId.trim() : '';
+  if (!ref) return { status: 400, error: 'sessionId is required' };
+
+  let event: any;
+  try { event = buildActivityEvent(body); }
+  catch (err: any) { return { status: 400, error: err?.message || 'Invalid activity' }; }
+
+  const file = resolveSessionRef(user, ref, pm);
+  if (!file) return { status: 404, error: 'Unknown session' };
+  // Session files are unique inside a user's env; comparing basenames keeps a
+  // symlinked sessions dir from hiding its own run.
+  const wanted = basename(file);
+  for (const [runKey, run] of writers) {
+    if (run.user !== user || basename(run.file) !== wanted) continue;
+    run.write(event);
+    return {
+      status: 200,
+      data: { delivered: true, threadId: runKey.slice(runKey.indexOf('::') + 2), type: event.type, messageId: event.messageId },
+    };
+  }
+  return { status: 409, error: 'No AG-UI client is streaming this session — activity events only reach an active run (fall back to Markdown)' };
 }
 
 /** Write one AG-UI event as an SSE frame. */
