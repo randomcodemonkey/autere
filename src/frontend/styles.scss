@@ -3978,6 +3978,16 @@ body {
     white-space: nowrap;
   }
 
+  // Full provider/model-id, one click selects it whole (user-select: all)
+  .models-table-id code {
+    display: inline-block;
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    color: var(--c-text);
+    white-space: nowrap;
+    user-select: all;
+    cursor: text;
+  }
+
   tr.enabled .models-table-name { color: var(--c-text); }
 
   @media (max-width: 768px) {

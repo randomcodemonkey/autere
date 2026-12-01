@@ -378,6 +378,7 @@ const ModelsSection: React.FC<{
                 <thead>
                   <tr>
                     <th>Model</th>
+                    <th>ID</th>
                     <th>Provider</th>
                     <th>Enabled</th>
                     <th>Thinking level</th>
@@ -410,6 +411,9 @@ const ModelsSection: React.FC<{
                             </>
                           )}
                         </td>
+                        {/* Click selects the whole provider/model-id (copy-paste into
+                            forwardedProps.model, autere_find_models, ...). */}
+                        <td className="models-table-id" data-label="ID"><code title="Click to select, then copy">{k}</code></td>
                         <td className="models-table-provider" data-label="Provider">{m.provider || '-'}</td>
                         <td data-label="Enabled"><input type="checkbox" checked={on} onChange={(e) => toggleEnabled(k, e.target.checked)} /></td>
                         <td data-label="Thinking level">

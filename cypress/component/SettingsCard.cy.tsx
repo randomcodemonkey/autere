@@ -363,6 +363,10 @@ describe('SettingsCard models catalog table', () => {
     cy.get('.models-table-provider').then(($p) => {
       expect($p.toArray().map((el) => el.textContent?.trim())).to.deep.eq(['p1', 'p2']);
     });
+    // The full provider/model-id is visible (copy-paste into forwardedProps.model)
+    cy.get('.models-table-id code').then(($c) => {
+      expect($c.toArray().map((el) => el.textContent)).to.deep.eq(['p1/m1', 'p2/m2']);
+    });
     // Alphabetical by name; the default model is called out outside the table
     cy.get('.models-default-name').should('have.text', 'Model One');
     cy.get('.models-table tbody tr').eq(0).find('input[type=checkbox]').should('be.checked');
