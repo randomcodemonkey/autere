@@ -22,13 +22,16 @@ function App() {
   const pageHandlerRef = useRef<(msg: SSEMessage) => void>(() => {});
 
   // Scheduler pushes 'tasks' when a run starts/finishes (payload-free marker);
-  // the counter lets the tasks card refetch instead of polling.
+  // the counter lets the tasks card refetch instead of polling. 'issues' does
+  // the same for the Issues view and its unacknowledged badge.
   const [tasksVersion, setTasksVersion] = useState(0);
+  const [issuesVersion, setIssuesVersion] = useState(0);
   const handleSSEMessage = useCallback((msg: SSEMessage) => {
     if (restartingRef.current && msg.type === 'status' && msg.data?.sessionId) {
       setRestarting(false);
     }
     if (msg.type === 'tasks') setTasksVersion((v) => v + 1);
+    if (msg.type === 'issues') setIssuesVersion((v) => v + 1);
     pageHandlerRef.current(msg);
   }, []);
 
@@ -113,6 +116,7 @@ function App() {
             sseDisconnect={sseDisconnect}
             sseConnect={sseConnect}
             tasksVersion={tasksVersion}
+            issuesVersion={issuesVersion}
           />
         } />
         <Route path="/settings" element={<RootRedirect />} />

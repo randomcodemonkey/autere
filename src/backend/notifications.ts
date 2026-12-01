@@ -21,7 +21,7 @@ import { clipNotification } from '../shared/notifications.js';
 import { log } from './logger.js';
 import { writePrivateFile } from './private-file.js';
 
-export type NotificationKind = 'explicit' | 'taskStart' | 'turnEnd' | 'allDone';
+export type NotificationKind = 'explicit' | 'taskStart' | 'turnEnd' | 'allDone' | 'issue';
 
 /** Settings toggle per notification kind (Settings → Notifications) */
 const KIND_SETTINGS: Record<NotificationKind, string> = {
@@ -29,6 +29,7 @@ const KIND_SETTINGS: Record<NotificationKind, string> = {
   taskStart: 'notifyTaskStart',
   turnEnd: 'notifyTurnEnd',
   allDone: 'notifyAllDone',
+  issue: 'notifyIssues',
 };
 
 /** VAPID subject — a contact URL for push services. Apple rejects a

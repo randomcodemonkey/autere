@@ -139,6 +139,13 @@ export const API = {
     restart: `${P}/backend/restart`,
   },
 
+  // Agent-created issues (agent tool + Issues view). POST is an upsert keyed
+  // by the issue identifier; PUT acknowledges, DELETE removes.
+  issues: {
+    list: `${P}/issues`,
+    item: (id: string) => `${P}/issues/${encodeURIComponent(id)}`,
+  },
+
   // Web Push: the key the settings page subscribes with, the subscription
   // itself, and the agent-facing explicit send.
   notifications: {

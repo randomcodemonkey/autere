@@ -102,6 +102,7 @@ import {
 import { randomUUID, createHash } from 'crypto';
 import { vapidPublicKey, saveSubscription, deleteSubscription, validateSubscription, sendNotification } from './notifications.js';
 import { validateNotificationContent } from '../shared/notifications.js';
+import { listIssues, upsertIssue, acknowledgeIssue, deleteIssue, validateIssueInput, type IssueSeverity } from './issues.js';
 import { API, API_PREFIX } from '../shared/api-paths.js';
 import { TASK_REPORT_MARKER, basePromptText, parseCookies } from '../shared/format.js';
 import { canRunTaskScripts } from '../shared/tasks.js';
@@ -264,6 +265,7 @@ const RE = {
   genImage: new RegExp(`^${API_PREFIX}/images/generated/([a-zA-Z0-9._-]+)$`),
   file: new RegExp(`^${API_PREFIX}/files/([a-zA-Z0-9._%~-]+)$`),
   mcpServer: new RegExp(`^${API_PREFIX}/settings/mcp/([\\w-]+)$`),
+  issuesItem: new RegExp(`^${API_PREFIX}/issues/([\\w.-]+)$`),
 };
 
 const STATIC_MIME: Record<string, string> = {
@@ -2536,6 +2538,74 @@ ${text.trim()}`).catch((err) => settle(err as Error));
         path: `session/${sess.id}`,
       });
       sendJSON(c.res, { success: true, data: { delivered: result.sent > 0, subject, ...result } });
+    },
+  });
+
+  // ── Issues (agent-created; Issues view) ──
+  route({
+    method: 'GET', path: API.issues.list, template: `${API_PREFIX}/issues`,
+    role: 'chat', tag: 'Issues', summary: 'List issues, most recently updated first',
+    handler: (c) => sendJSON(c.res, { success: true, data: listIssues(c.user) }),
+  });
+
+  route({
+    method: 'POST', path: API.issues.list, template: `${API_PREFIX}/issues`,
+    role: 'chat', tag: 'Issues', summary: 'Create or update an issue by identifier (body: id, severity info|warning|error|critical, content markdown, optional sessionId for the notification target)',
+    handler: async (c) => {
+      const body = await readBody(c.req);
+      const invalid = validateIssueInput(body);
+      if (invalid) { sendJSON(c.res, { success: false, error: invalid }, 400); return; }
+      try {
+        const { issue, created, changed } = upsertIssue(c.user, {
+          id: String(body.id).trim(),
+          severity: body.severity as IssueSeverity | undefined,
+          content: body.content,
+        });
+        if (changed) {
+          broadcastToUser(c.user, { type: 'issues' });
+          // Opens the issues view of the reporting session when it is known.
+          const sid = typeof body.sessionId === 'string' ? body.sessionId : '';
+          const sess = sid ? pm.findSession(c.user, sid, c.viewed) : undefined;
+          void sendNotification(c.user, 'issue', {
+            title: `Issue: ${issue.id}`,
+            body: `${issue.severity.toUpperCase()} — ${issue.content}`,
+            path: sess ? `session/${sess.id}/issues` : null,
+          });
+        }
+        // Extra response fields ride inside `data`: the pi-autere tool (and
+        // apiJSON's `data` unwrap) only sees the envelope's data payload.
+        sendJSON(c.res, { success: true, data: { ...issue, created, changed } });
+      } catch (err: any) {
+        sendJSON(c.res, { success: false, error: `Failed to save issue: ${err?.message || err}` }, 500);
+      }
+    },
+  });
+
+  route({
+    method: 'PUT', path: RE.issuesItem, template: `${API_PREFIX}/issues/{id}`,
+    role: 'chat', tag: 'Issues', summary: 'Acknowledge or re-open an issue (body: { acknowledged: boolean })',
+    handler: async (c, m) => {
+      const body = await readBody(c.req);
+      if (typeof body.acknowledged !== 'boolean') {
+        sendJSON(c.res, { success: false, error: 'acknowledged must be a boolean' }, 400);
+        return;
+      }
+      const id = decodeParam(m![1]);
+      const issue = id ? acknowledgeIssue(c.user, id, body.acknowledged) : null;
+      if (!issue) { sendJSON(c.res, { success: false, error: 'Issue not found' }, 404); return; }
+      broadcastToUser(c.user, { type: 'issues' });
+      sendJSON(c.res, { success: true, data: issue });
+    },
+  });
+
+  route({
+    method: 'DELETE', path: RE.issuesItem, template: `${API_PREFIX}/issues/{id}`,
+    role: 'chat', tag: 'Issues', summary: 'Delete an issue',
+    handler: (c, m) => {
+      const id = decodeParam(m![1]);
+      if (!id || !deleteIssue(c.user, id)) { sendJSON(c.res, { success: false, error: 'Issue not found' }, 404); return; }
+      broadcastToUser(c.user, { type: 'issues' });
+      sendJSON(c.res, { success: true });
     },
   });
 

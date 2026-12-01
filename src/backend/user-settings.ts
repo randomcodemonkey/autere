@@ -989,6 +989,7 @@ function getUserSettingsDefaults(user: string): UserSettings {
   defaults.notifyTaskStart = true;
   defaults.notifyTurnEnd = true;
   defaults.notifyAllDone = false;
+  defaults.notifyIssues = true;
   defaults.notifyTurnEndAfterMinutes = 0;
   // Email (SMTP) channel — opt-in; STARTTLS on 587 is the common default.
   defaults.notifySmtp = false;
@@ -1375,6 +1376,12 @@ export async function getUserSettingsSchema(user: string, imageModelOptions: { v
         label: 'All tasks completed',
         type: 'toggle',
         description: 'When the session goes idle with no pending messages (every queued message processed) — unlike Turn end, which fires per message. Suppressed when a Turn end notification just fired for the same moment, so enabling both never doubles a notification.',
+      },
+      {
+        key: 'notifyIssues',
+        label: 'Issues created or updated',
+        type: 'toggle',
+        description: 'When an agent creates an issue or changes its content or severity (Issues view). Acknowledging an issue does not notify.',
       },
       {
         key: 'notifyTurnEndAfterMinutes',

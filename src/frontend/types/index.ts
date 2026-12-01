@@ -1,5 +1,20 @@
 export type { SettingField, SettingSection } from '../../shared/settings.js';
 
+// ── Issues (agent-created; Issues view) ──
+
+export type IssueSeverity = 'info' | 'warning' | 'error' | 'critical';
+
+export interface Issue {
+  /** Stable identifier the creating agent upserts on */
+  id: string;
+  severity: IssueSeverity;
+  /** Markdown body */
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+  acknowledged: boolean;
+}
+
 export interface SessionState {
   model: { provider: string; id: string; name: string } | null;
   thinkingLevel: string;
@@ -169,6 +184,7 @@ export type SSEEventType =
   | 'models'
   | 'sessions'
   | 'tasks'
+  | 'issues'
   | 'new_session_creating'
   | 'navigate'
   | 'error'

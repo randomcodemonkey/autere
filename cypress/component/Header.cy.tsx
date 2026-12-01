@@ -59,6 +59,16 @@ describe('Header', () => {
     cy.get('.view-btn-chat').should('contain', 'Chat');
     cy.get('.view-btn-settings').should('contain', 'Settings');
     cy.get('.view-btn-tasks').should('contain', 'Tasks');
+    cy.get('.view-btn-issues').should('contain', 'Issues');
+  });
+
+  it('shows the unacknowledged issue count as a badge on the Issues view', () => {
+    mountHeader({ issueBadge: 3 });
+    cy.get('.view-btn-issues .view-badge').should('have.text', '3');
+    mountHeader({ issueBadge: 0 });
+    cy.get('.view-badge').should('not.exist');
+    mountHeader({ issueBadge: 120 });
+    cy.get('.view-btn-issues .view-badge').should('have.text', '99+');
   });
 
   it('highlights the active view', () => {
@@ -87,7 +97,7 @@ describe('Header', () => {
     cy.get('.view-menu-dropdown').should('not.exist');
     cy.get('.view-menu-toggle').click({ force: true });
     cy.get('.view-menu-dropdown').should('exist');
-    cy.get('.view-menu-item').should('have.length', 7);
+    cy.get('.view-menu-item').should('have.length', 8);
     cy.get('.view-menu-item.active').should('contain', 'Chat');
     cy.get('.view-menu-item').contains('Agent/System').click({ force: true });
     cy.get('@onViewChange').should('have.been.calledWith', 'status');

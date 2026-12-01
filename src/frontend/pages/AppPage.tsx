@@ -9,6 +9,7 @@ import { ScheduledTasksCard } from '../components/ScheduledTasksCard';
 const EditsPage = lazy(() => import('../components/EditsPage').then((m) => ({ default: m.EditsPage })));
 import { UsersCard } from '../components/UsersCard';
 import { UserCard } from '../components/UserCard';
+import { IssuesPage } from '../components/IssuesPage';
 import { StreamCard } from '../components/StreamCard';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { Modal } from '../components/Modal';
@@ -19,7 +20,7 @@ import { apiJSON, apiBody, apiSend, JSON_HEADERS } from '../api';
 import { uiSessionName } from '../session-name';
 import { useSessionStream } from '../hooks/useSessionStream';
 import { ExtensionUiModal } from '../components/ExtensionUiModal';
-import type { SSEMessage, SessionInfo } from '../types';
+import type { SSEMessage, SessionInfo, Issue } from '../types';
 import { getStored, setStored } from '../storage';
 
 /** Combine base auth/SSE status with session streaming state */
@@ -50,6 +51,7 @@ function resolveView(view: string | undefined, userRole: string | null): ViewId 
     case 'status':
     case 'sessions':
     case 'tasks':
+    case 'issues':
     case 'edits':
     case 'user':
       return view;
@@ -75,6 +77,8 @@ interface AppPageProps {
   sseConnect: () => void;
   /** Counter bumped by the scheduler's 'tasks' SSE event */
   tasksVersion: number;
+  /** Counter bumped by the backend's 'issues' SSE event */
+  issuesVersion: number;
 }
 
 export function AppPage({
@@ -91,6 +95,7 @@ export function AppPage({
   sseDisconnect,
   sseConnect,
   tasksVersion,
+  issuesVersion,
 }: AppPageProps) {
   const { sessionId: urlSessionId, view } = useParams<{ sessionId?: string; view?: string }>();
   const navigate = useNavigate();
@@ -158,6 +163,20 @@ export function AppPage({
     setRestarting,
     onBootstrapped: () => setRestartingBackend(false),
   });
+  // Issues: one fetch feeds both the view and the header's unacknowledged
+  // badge; the backend broadcasts 'issues' after every agent/user change.
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [issuesError, setIssuesError] = useState<string | null>(null);
+  const refreshIssues = useCallback(async () => {
+    try {
+      setIssues((await apiJSON<Issue[]>(API.issues.list)) ?? []);
+      setIssuesError(null);
+    } catch (err: any) {
+      setIssuesError(`Failed to load issues: ${err.message}`);
+    }
+  }, []);
+  useEffect(() => { if (authenticated) void refreshIssues(); }, [authenticated, refreshIssues, issuesVersion]);
+
   const handleTogglePinnedSession = useCallback((session: SessionInfo) => {
     if (!session.sessionFile) return;
     setPinnedSessionFiles((current) => current.includes(session.sessionFile)
@@ -422,6 +441,7 @@ export function AppPage({
         onRunningSessionClick={handleSwitchSession}
         isActive={sessionState.isStreaming || sessionState.compacting}
         userRole={userRole}
+        issueBadge={issues.filter((i) => !i.acknowledged).length}
       />
 
       <div className="container">
@@ -489,6 +509,11 @@ export function AppPage({
           {activeView === 'tasks' && (
             <ErrorBoundary key="v-tasks" name="Scheduled tasks">
               <ScheduledTasksCard sseConnected={sseConnected} userRole={userRole} tasksVersion={tasksVersion} />
+            </ErrorBoundary>
+          )}
+          {activeView === 'issues' && (
+            <ErrorBoundary key="v-issues" name="Issues">
+              <IssuesPage issues={issues} loadError={issuesError} onRefresh={refreshIssues} />
             </ErrorBoundary>
           )}
           {activeView === 'edits' && (

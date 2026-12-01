@@ -11,6 +11,7 @@
  *   autere_session_changes  — files changed in a session (Changes tab log)
  *   autere_send_to_session    — deliver a message to another session
  *   autere_persona            — list personas / bind one to this session
+ *   autere_issue              — create/update an issue in the Issues view
  *   send_notification         — OS-level notification on the user's devices
  *
  * Transport: HTTP against the autere backend, authenticated with the token
@@ -607,6 +608,45 @@ export default function (pi: ExtensionAPI) {
 				bound ? `Persona for this session is now "${bound.name}".` : "Persona binding cleared for this session.",
 				{ persona: bound },
 			);
+		},
+	});
+
+	pi.registerTool({
+		name: "autere_issue",
+		label: "Create or update issue",
+		promptSnippet: "autere_issue — create or update an issue shown in the autere Issues view",
+		description:
+			"Create or update an issue in the autere Issues view — the place for something the user must look at later (a monitor found a failed external thing, a check broke, a deployment is stuck).\n\n" +
+			"Issues are keyed by `id`: posting the same `id` again REPLACES `content` and bumps the issue's update time, so a task that re-checks the same thing on every run keeps one issue instead of piling up duplicates. Posting identical content is a no-op (no timestamp change, no notification). Use one stable id per thing (e.g. \"backup-job\", \"thing\"), 1-100 characters of letters, digits, \".\", \"_\" or \"-\".\n\n" +
+			"`severity` is \"info\", \"warning\", \"error\" or \"critical\" (default \"info\"). `content` is markdown, e.g. \"thing failed, see [details](https://example.org/thing)\".\n\n" +
+			"The user sees a badge until they acknowledge the issue; they are notified of new/changed issues only if they enabled that in Settings → Notifications.",
+		parameters: Type.Object({
+			id: Type.String({ description: "Stable identifier of the thing the issue is about, e.g. \"backup-job\"" }),
+			severity: Type.Optional(Type.Union([
+				Type.Literal("info"), Type.Literal("warning"), Type.Literal("error"), Type.Literal("critical"),
+			], { description: "Severity: info, warning, error or critical (default info)" })),
+			content: Type.String({ description: "Markdown body of the issue — what is wrong and where to look" }),
+		}),
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const id = String(params.id ?? "").trim();
+			if (!id) throw new Error("id is empty — an issue needs a stable identifier");
+			if (!/^[A-Za-z0-9._-]{1,100}$/.test(id)) {
+				throw new Error(`id "${id}" is not valid — use 1-100 characters of letters, digits, ".", "_" or "-"`);
+			}
+			const res = await api("POST", "/issues", {
+				id,
+				severity: params.severity ?? "info",
+				content: String(params.content ?? ""),
+				// The notification opens this session's Issues view
+				sessionId: currentSessionId(ctx) ?? undefined,
+			}, signal);
+			const issue = res ?? {};
+			const text = res?.created
+				? `Created issue "${id}" (${issue.severity ?? params.severity}).`
+				: res?.changed
+					? `Updated issue "${id}" (${issue.severity ?? params.severity}).`
+					: `Issue "${id}" already has this content — nothing changed.`;
+			return ok(text, { issue, created: res?.created === true, changed: res?.changed === true });
 		},
 	});
 

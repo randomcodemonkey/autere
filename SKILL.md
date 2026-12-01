@@ -229,9 +229,12 @@ src/backend/
                         # summary prompt → pi-compaction-prompt config)
   notifications.ts      # Web Push: one-time VAPID keys (~/.autere/vapid-keys.json),
                         # per-user push-subscriptions.json, sendNotification(user,
-                        # kind, {title, body, path}) for four kinds (explicit /
-                        # taskStart / turnEnd / allDone); 256-char limit lives in
-                        # shared/notifications.ts (backend + tests)
+                        # kind, {title, body, path}) for five kinds (explicit /
+                        # taskStart / turnEnd / allDone / issue); 256-char limit
+                        # lives in shared/notifications.ts (backend + tests)
+  issues.ts             # Agent-created issues (Issues view): per-user
+                        # issues.json, upsert by identifier (identical report =
+                        # no-op), acknowledge, delete (check: issues.check.ts)
   extension-handlers.ts # Named extension handlers (9router status, memory, dedup);
                         # enrich(info, user) reads the CALLING user's settings/env
                         # only — applied per user by extensions.ts
@@ -279,6 +282,9 @@ src/frontend/
                         # derived for the pi env)
     SkillsSection.tsx   # Settings -> Skills: table, create/import modals, edit
                         # modal (file tree + editor, per-skill prompt template)
+    IssuesPage.tsx      # Issues view: table (issue, severity, created,
+                        # updated, markdown content) newest first; acknowledge +
+                        # delete. Header badge = unacknowledged count.
     ChangesPage.tsx, LoginScreen.tsx,
     NotificationsSection.tsx # Settings → Notifications: subscribes this browser to
                         # Web Push + renders the three per-kind toggles
@@ -411,7 +417,9 @@ extras/pi-autere/      # pi extension: agent-facing autere API — schedule/list
                        # name-or-id / "none"; pi-personas re-reads the binding
                        # every turn, so a switch applies on the next turn), send an
                        # OS-level notification (send_notification — content ≤ 256
-                       # chars, subject = session name/id, opens that session). The tool
+                       # chars, subject = session name/id, opens that session), and
+                       # create/update an issue in the Issues view (autere_issue:
+                       # id + severity + markdown content; same id = same issue). The tool
                        # descriptions carry the generic "keep checking until X,
                        # then report back" workflow (report + self-disable steps in
                        # a task-prompt footer); no domain wording. HTTP to this
@@ -547,11 +555,12 @@ npx tsx src/backend/idle-timeout.check.ts`): `stream_delta` -> TEXT/REASONING
   subscribes the browser (`GET /notifications/vapid-public-key` → `POST
   /notifications/subscribe`); subscriptions are stored per user. The backend
   pushes `{ title, body, path, tag }` (`src/backend/notifications.ts`) for
-  four kinds — `explicit` (agent tool `send_notification`, content ≤ 256
+  five kinds — `explicit` (agent tool `send_notification`, content ≤ 256
   chars, enforced by tool AND route), `taskStart` (scheduler, after the run's
   pi session exists), `turnEnd` (UserSession, first 256 chars of the last
-  assistant message) and `allDone` (idle with nothing queued, checked 3 s
-  after a turn ends). Title = session name, id when unnamed; `path` is
+  assistant message), `allDone` (idle with nothing queued, checked 3 s
+  after a turn ends) and `issue` (POST /issues created or changed an issue,
+  toggle `notifyIssues`). Title = session name, id when unnamed; `path` is
   scope-relative (`session/<id>`) and resolved inside `public/sw.js`
   (`push` renders, `notificationclick` focuses/opens the app there), so no
   reverse-proxy base path travels with the notification. Toggles are normal
@@ -742,7 +751,7 @@ personas.json, persona-active.json, persona-markers.json, dedup-stats.json,
 skills/<name>/ — user skill packages, prompts/<name>.md — skill prompt
 templates, autere-agent.json — pi-autere's backend baseUrl+token),
 `~/.autere/users/<user>/` (settings.json, scheduled-tasks/,
-push-subscriptions.json — Web Push), `~/.autere/vapid-keys.json`,
+push-subscriptions.json — Web Push, issues.json — agent-created issues), `~/.autere/vapid-keys.json`,
 `~/.autere/deleted-sessions/`, `~/.autere/monitor-auth-tokens.json`,
 `~/.autere/monitor-last-session.json`.
 

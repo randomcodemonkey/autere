@@ -5,7 +5,7 @@ import type { SessionInfo } from '../types';
 import { PinIcon } from './PinIcon';
 import { apiJSON, apiSend } from '../api';
 
-export type ViewId = 'status' | 'sessions' | 'chat' | 'settings' | 'tasks' | 'edits' | 'users' | 'user';
+export type ViewId = 'status' | 'sessions' | 'chat' | 'settings' | 'tasks' | 'issues' | 'edits' | 'users' | 'user';
 
 const VIEW_LABELS: Record<ViewId, string> = {
   status: 'Status',
@@ -13,6 +13,7 @@ const VIEW_LABELS: Record<ViewId, string> = {
   chat: 'Chat',
   settings: 'Settings',
   tasks: 'Tasks',
+  issues: 'Issues',
   user: 'User',
   edits: 'Files',
   users: 'Users',
@@ -50,6 +51,8 @@ interface HeaderProps {
   isActive?: boolean;
   /** Admin-only views (e.g. Users) are only rendered for this role */
   userRole?: string | null;
+  /** Unacknowledged issues shown as a badge on the Issues view */
+  issueBadge?: number;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -67,6 +70,7 @@ export const Header: React.FC<HeaderProps> = ({
   sessionsLoaded = true,
   onRunningSessionClick,
   userRole,
+  issueBadge = 0,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
   const [sessionsMenuOpen, setSessionsMenuOpen] = useState(false);
@@ -170,7 +174,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   // Users management is admin-only
-  const viewIds: ViewId[] = ['status', 'sessions', 'chat', 'edits', 'settings', 'tasks', 'user'];
+  const viewIds: ViewId[] = ['status', 'sessions', 'chat', 'edits', 'settings', 'tasks', 'issues', 'user'];
   if (userRole === 'admin') viewIds.push('users');
 
   return (
@@ -234,6 +238,7 @@ export const Header: React.FC<HeaderProps> = ({
               onClick={() => onViewChange(id)}
             >
               {VIEW_LABELS[id]}
+              {id === 'issues' && issueBadge > 0 && <span className="view-badge">{issueBadge > 99 ? '99+' : issueBadge}</span>}
             </button>
           ))}
         </nav>
@@ -261,6 +266,7 @@ export const Header: React.FC<HeaderProps> = ({
                   }}
                 >
                   {mobileLabel(id)}
+                  {id === 'issues' && issueBadge > 0 && <span className="view-badge">{issueBadge > 99 ? '99+' : issueBadge}</span>}
                 </button>
               ))}
             </div>

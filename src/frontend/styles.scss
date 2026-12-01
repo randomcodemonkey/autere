@@ -675,6 +675,11 @@ body {
   border-radius: 0;
   cursor: pointer;
   transition: background 0.15s, color 0.15s;
+  // Label + optional badge sit on one centered row (button text centering
+  // alone left the badge on a different baseline).
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
 
   &:hover {
     color: var(--c-text-muted);
@@ -755,6 +760,9 @@ body {
   color: var(--c-muted);
   font-size: 0.75rem;
   text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
   padding: 0.45rem 0.6rem;
   border-radius: 0.35rem;
   cursor: pointer;
@@ -1109,7 +1117,8 @@ body {
     border-color: transparent;
   }
 
-  #main-app.view-tasks .chat-wrapper .scheduled-card {
+  #main-app.view-tasks .chat-wrapper .scheduled-card,
+  #main-app.view-issues .chat-wrapper .issues-card {
     border-radius: 0 0 0.75rem 0.75rem;
     border-color: transparent;
   }
@@ -2466,8 +2475,11 @@ body {
     h2 { font-size: 1.05em; }
     h3 { font-size: 1em; }
 
-    a  { color: var(--c-info); text-decoration: none; }
-    a:hover { text-decoration: underline; }
+    // --c-link is the per-theme link colour (light blue in the dark themes,
+    // darkened blue on white); :visited must be repeated or the UA's violet
+    // wins by specificity.
+    a, a:visited { color: var(--c-link, var(--c-info)); text-decoration: none; }
+    a:hover, a:focus-visible { color: var(--c-link-hover, var(--c-info-bright)); text-decoration: underline; }
     hr { border: none; border-top: 1px solid var(--c-border-2); margin: 0.5em 0; }
   }
 
@@ -4785,13 +4797,26 @@ body {
   font-family: 'SF Mono', 'Fira Code', monospace;
 }
 
-// Action-button cell contents in data tables (Users, Tasks, ...) —
-// buttons pushed to the column end.
-.data-table-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 0.5rem; // standard gap between action buttons (never space-between)
-  flex-shrink: 0;
+// Action-button cells in data tables (Users, Tasks, Issues, ...).
+// Desktop: the cell must stay a table cell — a `display: flex` td leaves the
+// table box behind, which detached its bottom border and the buttons from the
+// row. Buttons are inline-block, so they need an explicit gap. Mobile turns
+// every td into a flex box already (see the data-table media query).
+@media (min-width: 769px) {
+  .data-table td.data-table-actions,
+  .data-table th.data-table-actions {
+    text-align: right;
+    white-space: nowrap;
+  }
+
+  .data-table-actions .btn {
+    width: auto; // opt out of .btn's width: 100%
+    vertical-align: middle;
+  }
+
+  .data-table-actions .btn + .btn {
+    margin-left: 0.5rem;
+  }
 }
 
 
@@ -5732,4 +5757,62 @@ textarea.skills-textarea {
   border-radius: 0.5rem;
   background: var(--c-input-bg);
   color: var(--c-text);
+}
+
+// ── Issues view ──
+// Badge on the Issues view button: unacknowledged issue count.
+.view-badge {
+  display: inline-block;
+  flex: none;
+  min-width: 1rem;
+  padding: 0 0.25rem;
+  border-radius: 0.6rem;
+  background: var(--c-danger-strong, #c0392b);
+  color: var(--c-white);
+  font-size: 0.6rem;
+  font-weight: 700;
+  line-height: 1rem;
+  text-align: center;
+}
+
+.issues-card {
+  .issues-empty { padding: 0.5rem; }
+  .issue-id {
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    white-space: nowrap;
+  }
+  .issue-new {
+    display: inline-block;
+    margin-left: 0.45rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 0.6rem;
+    background: var(--c-link, var(--c-info));
+    color: var(--c-surface-deep);
+    font-size: 0.58rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.3;
+    text-transform: uppercase;
+    vertical-align: middle;
+  }
+  .issue-time { white-space: nowrap; color: var(--c-text-faint); }
+  // Flexible column: it absorbs the table's leftover width (a fixed
+  // max-width there pushed the action buttons out of the card).
+  .issue-content {
+    width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .issue-acknowledged .issue-id { color: var(--c-text-faint); }
+  .issue-delete:hover { color: var(--c-danger, var(--c-danger-strong)); }
+}
+
+.issue-severity {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+
+  &.issue-severity-info { color: var(--c-info); }
+  &.issue-severity-warning { color: var(--c-warning); }
+  &.issue-severity-error { color: var(--c-danger-strong); }
+  &.issue-severity-critical { color: var(--c-white); background: var(--c-danger-strong); padding: 0 0.3rem; border-radius: 0.3rem; }
 }
