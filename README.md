@@ -229,7 +229,11 @@ deltas, `STATE_SNAPSHOT`, optional `MESSAGES_SNAPSHOT`, `RUN_FINISHED` or
   context block so the agent knows its context is incomplete.
 - **forwardedProps**: `personaId` (persona name or id from that user's
   library — binds the session's persona on new and resumed threads), `model`
-  (`provider/id`, same), and for new threads only `sessionName`,
+  (`provider/model-id`, same; validated against pi's live catalog — a freshly
+  spawned session loads it asynchronously, so autere waits for the model
+  before prompting, and an unknown or malformed value is a `400` listing what
+  is available instead of silently falling back to the default), and for new
+  threads only `sessionName`,
   `workdir`/`workdirs` (admin); plus `sessionFile` (adopt an existing
   session), `historySnapshot: true` (emit a `MESSAGES_SNAPSHOT` of the stored
   conversation), and `abortOnDisconnect: false` (keep the turn running when

@@ -23,7 +23,7 @@
 
 import type { IncomingMessage, ServerResponse } from 'http';
 import { createHash } from 'crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { join, sep } from 'path';
 import { USER_SETTINGS_DIR } from './constants.js';
 import { getPiEnvDir } from './pi-env.js';
@@ -302,6 +302,16 @@ function resolveSessionRef(user: string, value: string, pm: ProcessManager): str
   } catch {
     return null;
   }
+}
+
+/** `provider/model-id` -> parts. The model id may contain slashes (9router and
+ *  OpenRouter style ids), so only the first segment is the provider. */
+export function parseModelRef(value: unknown): { provider: string; modelId: string } | null {
+  if (typeof value !== 'string') return null;
+  const ref = value.trim();
+  const slash = ref.indexOf('/');
+  if (slash <= 0 || slash === ref.length - 1) return null;
+  return { provider: ref.slice(0, slash), modelId: ref.slice(slash + 1) };
 }
 
 // ── AG-UI message mapping (MESSAGES_SNAPSHOT) ──
@@ -662,6 +672,15 @@ export async function handleAguiRun(opts: AguiRunOptions): Promise<void> {
     }
   }
 
+  // A requested model is `provider/model-id` (the id itself may contain
+  // slashes). Reject a malformed value before spawning anything.
+  const modelRef = parseModelRef(props.model);
+  const modelAsked = typeof props.model === 'string' ? props.model.trim() !== '' : props.model != null;
+  if (modelAsked && !modelRef) {
+    json(res, 400, `forwardedProps.model must be "provider/model-id" (got ${JSON.stringify(props.model)})`);
+    return;
+  }
+
   // Validate the persona before spawning anything. `personaId` takes the id or
   // the name: AG-UI clients have no way to know the generated UUIDs.
   const personaRef = typeof props.personaId === 'string' ? props.personaId.trim() : '';
@@ -733,11 +752,38 @@ export async function handleAguiRun(opts: AguiRunOptions): Promise<void> {
       catch (err) { log.http.error('AG-UI setSessionName failed:', err); }
     }
   }
-  if (typeof props.model === 'string' && props.model.includes('/')) {
+  // A freshly spawned pi loads its model catalog asynchronously; a set_model
+  // before it lands is rejected by pi and the run would silently keep the
+  // default model. Wait for the catalog, then apply through the session so its
+  // state (and the dashboard) see the change too.
+  if (modelRef) {
+    const { provider, modelId } = modelRef;
+    // Nothing has been prompted yet, so a rejected model can drop the session
+    // it would otherwise leave behind as an empty dashboard entry.
+    const rejectModel = (message: string) => {
+      log.http.warn(`AG-UI model rejected for ${user}: ${message}`);
+      json(res, 400, message);
+      if (newSession) {
+        pm.terminate(user, file).catch(() => {});
+        try { rmSync(file, { force: true }); } catch { /* never written */ }
+      }
+      releaseRun();
+    };
+    if (!(await session.waitForModel(provider, modelId))) {
+      const known = (session.state.availableModels.length > 0
+        ? session.state.availableModels
+        : await session.rpc.getAvailableModels().catch(() => [] as any[])
+      ).map((m: any) => `${m.provider}/${m.id}`);
+      rejectModel(`Unknown model "${provider}/${modelId}"${known.length > 0 ? ` — available: ${known.slice(0, 20).join(', ')}${known.length > 20 ? ', ...' : ''}` : ''}`);
+      return;
+    }
     try {
-      const [provider, ...rest] = props.model.split('/');
-      await session.rpc.setModel(provider, rest.join('/'));
-    } catch (err) { log.http.error('AG-UI setModel failed:', err); }
+      await session.setSessionModel(provider, modelId);
+    } catch (err: any) {
+      log.http.error('AG-UI setModel failed:', err);
+      rejectModel(`Failed to set model "${provider}/${modelId}": ${cleanProviderError(String(err?.message || err))}`);
+      return;
+    }
   }
 
   // ── Attachments: save to the env, then reference them in the prompt ──
