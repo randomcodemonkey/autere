@@ -20,7 +20,14 @@ import { join } from 'path';
  *  the session in the SAME workdir / docker sandbox work area. With opts
  *  only in memory, every getOrCreate that doesn't pass cwd/workdirs (all
  *  restart paths) respawns the session in the backend cwd instead. */
-interface SpawnOpts { cwd?: string; workdirs?: string[]; mountDockerSocket?: boolean }
+interface SpawnOpts {
+  cwd?: string;
+  workdirs?: string[];
+  mountDockerSocket?: boolean;
+  /** Model picked in autere ("provider/id") — reapplied on respawn so a
+   *  restart never silently switches the session's model. */
+  model?: string;
+}
 const SPAWN_OPTS_FILE = 'spawn-opts.json';
 
 /** Parsed spawn-opts per user, keyed by file mtime — the list route reads
@@ -54,7 +61,9 @@ export function spawnOpts(user: string, sessionFile: string): SpawnOpts {
 function saveSpawnOpts(user: string, sessionFile: string, opts: SpawnOpts): void {
   try {
     const all = loadSpawnOpts(user);
-    all[sessionFile] = opts;
+    // Merge: callers persist partial updates (cwd/workdirs, model) and must
+    // not wipe each other's fields.
+    all[sessionFile] = { ...(all[sessionFile] ?? {}), ...opts };
     writeFileSync(spawnOptsPath(user), JSON.stringify(all, null, 2));
     spawnOptsCache.delete(user);
   } catch (err) {
@@ -135,12 +144,34 @@ export class ProcessManager {
       // are planned from exactly these fields in UserSession).
       const saved = sessionFile ? loadSpawnOpts(user)[sessionFile] : undefined;
       const session = new UserSession(user, sessionFile, {
-        model: this.options.model,
+        // A persisted model means the user picked one for this session: let
+        // pi restore it from the session file instead of forcing the
+        // deployment default (AUTERE_MODEL) on every respawn.
+        model: saved?.model ? undefined : this.options.model,
         args: this.options.args,
         cwd: opts.cwd ?? saved?.cwd,
         workdirs: opts.workdirs ?? saved?.workdirs,
         mountDockerSocket: opts.mountDockerSocket ?? saved?.mountDockerSocket,
-      }, this.defaultIdleTimeoutMs);
+      }, this.defaultIdleTimeoutMs, {
+        onModelChanged: (file, model) => saveSpawnOpts(user, file, { model: `${model.provider}/${model.id}` }),
+      });
+      // pi restores the session's own model_change; if that failed (provider
+      // auth unavailable) or the file disagrees, reapply the persisted model.
+      // A model that is gone stays on pi's choice rather than blocking spawn.
+      const want = saved?.model;
+      if (want && sessionFile) {
+        const slash = want.indexOf('/');
+        const provider = slash > 0 ? want.slice(0, slash) : '';
+        const id = slash > 0 ? want.slice(slash + 1) : want;
+        const current = session.state.sessionState?.model;
+        if (provider && (!current || current.provider !== provider || current.id !== id)) {
+          try {
+            if (await session.waitForModel(provider, id)) await session.setSessionModel(provider, id);
+          } catch (err: any) {
+            log.processMgr.warn(`Could not restore model ${want} for ${user}: ${err?.message || err}`);
+          }
+        }
+      }
 
       session.onIdle(() => {
         const file = session.routedSessionFile();
@@ -198,6 +229,12 @@ export class ProcessManager {
       // keep the first (shared via the starting promise) and drop the dupe.
       const resolvedFile = session.routedSessionFile();
       if (resolvedFile) {
+        // Pin the model every session starts with, so a later respawn keeps
+        // it even if AUTERE_MODEL or the provider defaults change.
+        if (!saved?.model) {
+          const m = session.state.sessionState?.model;
+          if (m?.provider && m?.id) saveSpawnOpts(user, resolvedFile, { model: `${m.provider}/${m.id}` });
+        }
         // Remember creation-time spawn opts (New Session modal) so restarts
         // keep the same workdir. Only persisted when the caller supplied them.
         if (opts.cwd || opts.workdirs) saveSpawnOpts(user, resolvedFile, { cwd: opts.cwd, workdirs: opts.workdirs });

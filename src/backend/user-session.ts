@@ -150,6 +150,8 @@ export interface UserSessionOptions {
   /** Whether a settings save may restart this process (default true).
    *  Scheduler-owned runs must never be restarted mid-run. */
   restartable?: boolean;
+  /** Persist the model the user picked, so respawns keep it. */
+  onModelChanged?: (sessionFile: string, model: { provider: string; id: string }) => void;
 }
 
 /** Queued prompt texts as the user typed them (attachment notes stripped) */
@@ -244,6 +246,7 @@ export class UserSession {
     this.sessionFile = sessionFile;
     this.autoNameSession = opts.autoName !== false;
     this.restartable = opts.restartable !== false;
+    this.onModelChanged = opts.onModelChanged;
     // Chat history buffer size (messages). Settings saves restart the pi
     // process, so snapshotting here always reflects the current setting.
     this.historyLimit = getHistoryLimit(user);
@@ -2027,6 +2030,7 @@ export class UserSession {
    */
   private outbox: string[] = [];
   private outboxBusy = false;
+  private readonly onModelChanged?: UserSessionOptions['onModelChanged'];
 
   /**
    * Change the session model. Mid-turn switches leave the new model with a
@@ -2067,6 +2071,8 @@ export class UserSession {
     const model = await this.rpc.setModel(provider, modelId);
     if (model) {
       this.state.sessionState.model = { provider: model.provider, id: model.id, name: model.name || model.id };
+      const file = this.routedSessionFile();
+      if (file) this.onModelChanged?.(file, { provider: model.provider, id: model.id });
       this.broadcast({ type: 'status', data: { ...this.state.sessionState } });
       this.broadcast({ type: 'models', data: markDefaultModel(scopeModelsForSession(this.state.availableModels, this.state.sessionState.model, this.user), this.user) });
     }

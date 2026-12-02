@@ -1124,6 +1124,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         cwd: workdirs?.[0] ?? sourceOpts.cwd ?? sess.cwd ?? undefined,
         workdirs: workdirs?.length ? workdirs : (sourceOpts.workdirs?.length ? [...sourceOpts.workdirs] : undefined),
         mountDockerSocket: sourceOpts.mountDockerSocket,
+        model: sourceOpts.model,
       });
 
       // Inherit the source session's persona (bindings are per session file,
