@@ -19,8 +19,15 @@
 import type { ServerResponse } from 'http';
 import { log } from './logger.js';
 
-/** Drop a client whose socket stopped draining (see writeFrame). */
-const MAX_SSE_BACKLOG_BYTES = 1024 * 1024;
+/** Buffered bytes that mark a client as possibly stalled (see writeFrame). */
+const SSE_BACKLOG_SOFT_BYTES = 8 * 1024 * 1024;
+/** Stay above the soft limit this long -> the client is not draining: drop it. */
+const SSE_BACKLOG_GRACE_MS = 30_000;
+/** Absolute cap: never buffer past this, even briefly. */
+const SSE_BACKLOG_HARD_BYTES = 32 * 1024 * 1024;
+
+/** When each response first went over the soft backlog limit. */
+const backlogSince = new WeakMap<ServerResponse, number>();
 
 const bindingsByUser = new Map<string, Map<string, string | null>>();
 const streamsByUser = new Map<string, Map<string, ServerResponse>>();
@@ -57,6 +64,7 @@ export function registerClient(user: string, clientId: string, res: ServerRespon
   // Bindings are durable (a reload keeps its tab id) so they cannot be
   // dropped on close; `setClientSession` caps the map instead.
   res.on('close', () => {
+    backlogSince.delete(res);
     if (streams.get(clientId) === res) streams.delete(clientId);
     log.userSession.debug(`[hub] SSE close client=${clientId} streams=${streams.size}`);
   });
@@ -91,16 +99,26 @@ export function setClientSession(user: string, clientId: string | null, sessionF
 
 /**
  * Write one SSE frame. A stalled client (phone asleep, dead proxy) leaves the
- * bytes queued in the response buffer forever; without this check a fast
- * stream grows that buffer without bound. Dropping such a client is correct —
- * the browser reconnects and bootstraps full state.
+ * bytes queued in the response buffer forever; without a guard a fast stream
+ * grows that buffer without bound. A large burst is not a stalled client,
+ * though: only drop after the backlog has stayed high for a grace period (or
+ * hits the hard cap). The browser reconnects and bootstraps full state.
  */
 function writeFrame(res: ServerResponse, msg: string, clientId: string, streams: Map<string, ServerResponse>): void {
-  if (res.writableLength > MAX_SSE_BACKLOG_BYTES) {
-    log.userSession.warn(`SSE backlog ${res.writableLength}B, dropping client ${clientId.slice(0, 12)}`);
-    try { res.end(); } catch {}
-    streams.delete(clientId);
-    return;
+  const backlog = res.writableLength;
+  if (backlog > SSE_BACKLOG_SOFT_BYTES) {
+    const since = backlogSince.get(res) ?? Date.now();
+    backlogSince.set(res, since);
+    const stalledFor = Date.now() - since;
+    if (backlog > SSE_BACKLOG_HARD_BYTES || stalledFor >= SSE_BACKLOG_GRACE_MS) {
+      log.userSession.warn(`SSE backlog ${backlog}B for ${stalledFor}ms, dropping client ${clientId.slice(0, 12)}`);
+      backlogSince.delete(res);
+      try { res.end(); } catch {}
+      streams.delete(clientId);
+      return;
+    }
+  } else {
+    backlogSince.delete(res);
   }
   try {
     res.write(msg);
