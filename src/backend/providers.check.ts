@@ -28,16 +28,21 @@ try {
   assert.deepEqual(getAllowedProviders(), ['9router']);
   assert.equal(getDefaultProvider(), '9router');
   assert.deepEqual(getPiDefaultModel('admin'), { provider: '9router', id: 'auto' },
-    'default provider beats enabledModels order');
+    'enabled models from unexposed providers are skipped');
+
+  // Any exposed provider's first enabled model can be the default — the
+  // enabledModels order decides, not AUTERE_PROVIDER's order.
+  process.env.AUTERE_PROVIDER = 'anthropic,openai,9router';
+  assert.deepEqual(getAllowedProviders(), ['anthropic', 'openai', '9router']);
+  assert.equal(getDefaultProvider(), 'anthropic', 'the first entry is still the default provider');
+  assert.deepEqual(getPiDefaultModel('admin'), { provider: 'openai', id: 'gpt-5' },
+    'first enabled exposed model wins across providers');
 
   process.env.AUTERE_PROVIDER = 'anthropic,9router';
-  assert.deepEqual(getAllowedProviders(), ['anthropic', '9router']);
-  assert.equal(getDefaultProvider(), 'anthropic');
-  assert.deepEqual(getPiDefaultModel('admin'), { provider: 'anthropic', id: 'claude' });
+  assert.deepEqual(getPiDefaultModel('admin'), { provider: '9router', id: 'auto' },
+    'enabled models from unexposed providers are skipped');
 
-  // Default provider has no enabled model: first enabled entry wins.
   process.env.AUTERE_PROVIDER = '9router,anthropic';
-  assert.deepEqual(getPiDefaultModel('admin'), { provider: '9router', id: 'auto' });
 
   const { filterScopedModels, markDefaultModel, getEnabledModelEntries } = await import('./utils.js');
   const catalog = [
@@ -53,8 +58,15 @@ try {
   assert.deepEqual(
     markDefaultModel(catalog, 'admin').filter((m: any) => m.isDefault).map((m: any) => m.id),
     ['auto'],
-    'default marker follows the default provider',
+    'no enabled model on the default provider: the first exposed one wins',
   );
+  process.env.AUTERE_PROVIDER = 'anthropic,openai';
+  assert.deepEqual(
+    markDefaultModel(catalog, 'admin').filter((m: any) => m.isDefault).map((m: any) => m.id),
+    ['gpt-5'],
+    'default marker follows the enabledModels order across providers',
+  );
+  process.env.AUTERE_PROVIDER = '9router,anthropic';
   assert.deepEqual(
     getEnabledModelEntries('admin').map((m: any) => `${m.provider}/${m.id}`),
     ['9router/auto', 'anthropic/claude'],

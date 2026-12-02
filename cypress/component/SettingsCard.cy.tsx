@@ -339,14 +339,14 @@ describe('SettingsCard models catalog table', () => {
     { provider: 'p2', id: 'm2', name: 'Model Two' },
   ];
 
-  function stubWithCatalog(settings: Record<string, any>, catalog: any[] = cat) {
+  function stubWithCatalog(settings: Record<string, any>, catalog: any[] = cat, extra: Record<string, any> = {}) {
     cy.window({ log: false }).then((win) => {
       win.fetch = (input: any) => {
         const u = String(input);
         let data: any = { success: true };
         if (u.includes('/api/v1/settings/schema')) data = { success: true, data: modelsSchema };
         else if (u.includes('/api/v1/models/available')) data = { success: true, data: catalog };
-        else if (u.includes('/api/v1/settings')) data = { success: true, data: settings };
+        else if (u.includes('/api/v1/settings')) data = { success: true, data: settings, ...extra };
         else if (u.includes('/api/v1/extensions/packages')) data = { success: true, data: { available: [] } };
         return Promise.resolve({ json: () => Promise.resolve(data) } as any);
       };
@@ -376,6 +376,20 @@ describe('SettingsCard models catalog table', () => {
     cy.contains('.models-table tbody tr', 'Model Two').find('input[type=number]').should('have.value', '10');
     cy.contains('button', 'Update available models').click();
     cy.get('.models-table tbody tr', { timeout: 10000 }).should('have.length', 2);
+  });
+
+  it('defaults to the first enabled model from any exposed provider', () => {
+    stubWithCatalog({ enabledModels: ['p2/m2'] }, cat, {
+      defaultProvider: 'p1',
+      allowedProviders: ['p1', 'p2'],
+    });
+    cy.mount(<MemoryRouter initialEntries={['/session/s1/settings?section=models']}><SettingsCard sseConnected={true} /></MemoryRouter>);
+    cy.get('.models-table tbody tr', { timeout: 10000 }).should('have.length', 2);
+    cy.get('.models-default-name').should('have.text', 'Model Two');
+    cy.get('.models-table tbody tr').eq(1).should('have.class', 'models-row-default');
+    // A model from the other exposed provider can be made the default too
+    cy.contains('.models-table tbody tr', 'Model One').find('.models-set-default').click();
+    cy.get('.models-default-name').should('have.text', 'Model One');
   });
 
   it('sorts by name, marks the default and sets a new one', () => {

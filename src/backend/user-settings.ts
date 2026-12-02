@@ -176,10 +176,10 @@ function applySettingsToPiEnv(user: string, settings: UserSettings): void {
     if ('enabledModels' in settings) {
       piSettings.enabledModels = settings.enabledModels;
       piSettingsChanged = true;
-      // Keep pi's session-start default in sync with the ordered list and
-      // the deployment's default provider — otherwise a stale settings.json
-      // defaultModel wins in findInitialModel and new sessions ignore it.
-      const def = defaultModelRef(settings.enabledModels, getDefaultProvider());
+      // Keep pi's session-start default in sync with the ordered list —
+      // otherwise a stale settings.json defaultModel wins in findInitialModel
+      // and new sessions ignore it.
+      const def = defaultModelRef(settings.enabledModels, getAllowedProviders());
       if (def) {
         if (def.provider) piSettings.defaultProvider = def.provider;
         piSettings.defaultModel = def.id;
@@ -770,21 +770,23 @@ export function getDefaultProvider(): string {
 }
 
 /** The provider/model pi starts a new session with: the first enabled model
- *  on the deployment's default provider, else the first enabled model. */
+ *  whose provider is exposed (any provider — the user orders them), else the
+ *  first enabled model. */
 export function getPiDefaultModel(user: string): { provider: string; id: string } | null {
-  return defaultModelRef(getUserSetting(user, 'enabledModels', []), getDefaultProvider());
+  return defaultModelRef(getUserSetting(user, 'enabledModels', []), getAllowedProviders());
 }
 
 /** Pure version of getPiDefaultModel for the settings-save path (which has
  *  the new settings in hand, not yet on disk). */
-export function defaultModelRef(patterns: unknown, provider: string): { provider: string; id: string } | null {
+export function defaultModelRef(patterns: unknown, allowedProviders: string[]): { provider: string; id: string } | null {
+  const allowed = new Set(allowedProviders.map((p) => p.toLowerCase()));
   const refs = (Array.isArray(patterns) ? patterns : [])
     .filter((p): p is string => typeof p === 'string' && p.length > 0)
     .map((p) => {
       const slash = p.indexOf('/');
       return slash > 0 ? { provider: p.slice(0, slash), id: p.slice(slash + 1) } : { provider: '', id: p };
     });
-  return refs.find((r) => r.provider.toLowerCase() === provider) || refs[0] || null;
+  return refs.find((r) => !r.provider || allowed.has(r.provider.toLowerCase())) || refs[0] || null;
 }
 
 /** Always-on extras for this deployment — empty unless 9router is exposed,

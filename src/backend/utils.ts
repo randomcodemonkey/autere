@@ -45,9 +45,9 @@ export function scopeModelsForSession(models: any[], current: { provider?: strin
 }
 
 /**
- * Flag the pi default model - the first enabled entry on the deployment's
- * default provider (AUTERE_PROVIDER), which applySettingsToPiEnv writes to
- * defaultProvider/defaultModel, so pi picks it for a new session.
+ * Flag the pi default model - the first enabled entry whose provider is
+ * exposed (any provider; the user's order wins), which applySettingsToPiEnv
+ * writes to defaultProvider/defaultModel for new sessions.
  */
 export function markDefaultModel(models: any[], user: string): any[] {
   const def = getPiDefaultModel(user);

@@ -2356,7 +2356,12 @@ ${text.trim()}`).catch((err) => settle(err as Error));
     handler: async (c) => {
       // defaultProvider is deployment state (AUTERE_PROVIDER[0]), not a user
       // setting — a top-level field so it never round-trips through a save.
-      sendJSON(c.res, { success: true, data: getAllUserSettings(c.user), defaultProvider: getDefaultProvider() });
+      sendJSON(c.res, {
+        success: true,
+        data: getAllUserSettings(c.user),
+        defaultProvider: getDefaultProvider(),
+        allowedProviders: getAllowedProviders(),
+      });
     },
   });
 

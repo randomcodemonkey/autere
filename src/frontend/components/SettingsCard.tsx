@@ -307,23 +307,24 @@ const ModelsSection: React.FC<{
   catalog: { provider: string; id: string; name: string }[] | null;
   modelsLoading: boolean;
   modelsError: string | null;
-  /** AUTERE_PROVIDER[0] — the provider new sessions default to */
-  defaultProvider?: string;
+  /** AUTERE_PROVIDER — providers a default model may come from */
+  allowedProviders?: string[];
   loadCatalog(): void;
   handleChange(key: string, value: any): void;
-}> = ({ section, settings, catalog, modelsLoading, modelsError, defaultProvider = '', loadCatalog, handleChange }) => {
+}> = ({ section, settings, catalog, modelsLoading, modelsError, allowedProviders = [], loadCatalog, handleChange }) => {
   if (!section) return null;
   const thinkingField = section.fields.find((f) => f.key === 'modelThinkingLevels');
   const visionField = section.fields.find((f) => f.key === 'visionByModel');
   const enabled: string[] = Array.isArray(settings.enabledModels) ? settings.enabledModels : [];
   const modelKey = (m: { provider: string; id: string }) => (m.provider ? `${m.provider}/${m.id}` : m.id);
-  // The default model is the first enabled model on the deployment's default
-  // provider (applySettingsToPiEnv writes it as defaultProvider/defaultModel),
-  // falling back to the first enabled model when none is enabled for it.
-  const defaultKey = (defaultProvider ? enabled.find((k) => {
+  // The default model is the first enabled model whose provider is exposed
+  // (applySettingsToPiEnv writes it as defaultProvider/defaultModel). The
+  // user's order decides, so any provider's model can be the default.
+  const allowed = new Set(allowedProviders.map((p) => p.toLowerCase()));
+  const defaultKey = enabled.find((k) => {
     const slash = k.indexOf('/');
-    return slash > 0 && k.slice(0, slash).toLowerCase() === defaultProvider;
-  }) : undefined) || enabled[0] || null;
+    return slash < 0 || allowed.size === 0 || allowed.has(k.slice(0, slash).toLowerCase());
+  }) || enabled[0] || null;
   const defaultName = defaultKey
     ? (catalog || []).find((m) => modelKey(m) === defaultKey)?.name || defaultKey
     : null;
@@ -391,13 +392,12 @@ const ModelsSection: React.FC<{
                     const k = modelKey(m);
                     const on = enabled.includes(k);
                     const isDefault = k === defaultKey;
-                    const canDefault = !defaultProvider || m.provider.toLowerCase() === defaultProvider;
                     return (
                       <tr key={k} className={`${on ? 'enabled' : ''}${isDefault ? ' models-row-default' : ''}`}>
                         <td className="models-table-name" title={k} data-label="Model">
                           {m.name}
                           {isDefault && <span className="models-default-badge"> (default)</span>}
-                          {!isDefault && canDefault && (
+                          {!isDefault && (
                             <>
                               {' '}
                               <button
@@ -470,8 +470,8 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
   // pi what it can actually reach. null = not loaded yet; the section
   // auto-loads it on first open, Update re-reads it.
   const [catalog, setCatalog] = useState<{ provider: string; id: string; name: string }[] | null>(null);
-  // AUTERE_PROVIDER[0] from GET /settings (top-level field, not a setting)
-  const [defaultProvider, setDefaultProvider] = useState('');
+  // AUTERE_PROVIDER from GET /settings (top-level field, not a setting)
+  const [allowedProviders, setAllowedProviders] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const loadCatalog = useCallback(async () => {
@@ -533,8 +533,8 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
       apiJSON<{ available?: string[] }>(API.extensions.packages).catch(() => null),
     ]).then(async ([schema, loadedBody, pkgs]) => {
       const loaded = loadedBody.data;
-      if (typeof loadedBody.defaultProvider === 'string' && loadedBody.defaultProvider) {
-        setDefaultProvider(loadedBody.defaultProvider.toLowerCase());
+      if (Array.isArray(loadedBody.allowedProviders)) {
+        setAllowedProviders(loadedBody.allowedProviders.map((p: string) => p.toLowerCase()));
       }
       if (pkgs) setAvailablePackages(pkgs.available || []);
       if (schema) {
@@ -887,7 +887,7 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
                 catalog={catalog}
                 modelsLoading={modelsLoading}
                 modelsError={modelsError}
-                defaultProvider={defaultProvider}
+                allowedProviders={allowedProviders}
                 loadCatalog={loadCatalog}
                 handleChange={handleChange}
               />
