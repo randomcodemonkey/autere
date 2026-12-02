@@ -5241,6 +5241,13 @@ textarea.settings-input {
   margin-bottom: 0.6rem;
 }
 
+// Both prompt editors hold a whole prompt: give them half the viewport.
+// (Beats `textarea.settings-input`'s min-height.)
+textarea.settings-input.global-prompt-input,
+textarea.settings-input.persona-details-prompt {
+  min-height: 50vh;
+}
+
 .session-persona-row {
   display: flex;
   flex-direction: column;

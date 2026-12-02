@@ -202,7 +202,7 @@ export const PersonasSettingsSection: React.FC = () => {
         <label className="settings-label">Global system prompt</label>
         <div className="settings-description">Applies to all sessions — concatenated to the end of the active persona's prompt (one injection). Saved to the env the same way as a persona — picked up on each session's next turn.</div>
         <textarea
-          className="settings-input"
+          className="settings-input global-prompt-input"
           rows={5}
           value={globalPrompt}
           placeholder="Injected into EVERY session's system prompt before the active persona…"
