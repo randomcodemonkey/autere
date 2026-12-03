@@ -97,5 +97,37 @@ check('sharedEnv xdg', JSON.stringify((await runEnvCheck(true)).XDG_CONFIG_HOME)
 check('sharedEnv git with file', !!(await runEnvCheck(true)).GIT_CONFIG_GLOBAL);
 check('sharedEnv git without file', !(await runEnvCheck(false)).GIT_CONFIG_GLOBAL);
 
+// Sandbox bootstraps must run once per backend, not on every spawn (each is
+// a synchronous `docker run`): drive them through a fake docker on PATH.
+const bin = mkdtempSync(join(tmpdir(), 'fakedocker-'));
+const logFile = join(bin, 'calls.log');
+writeFileSync(join(bin, 'docker'), '#!/bin/sh\necho "$*" >> "$DOCKER_LOG"\nexit 0\n', { mode: 0o755 });
+process.env.PATH = `${bin}:${process.env.PATH || ''}`;
+process.env.DOCKER_LOG = logFile;
+const dockerCalls = () => (existsSync(logFile) ? readFileSync(logFile, 'utf-8').trim().split('\n').filter(Boolean).length : 0);
+
+const { ensureVolumeSubpaths, ensureSandboxGitconfig } = await import(join(REPO, 'src/backend/pi-env.ts'));
+const vmounts = [{ volume: 'vol1', dst: '/home/x', subpath: 'work/a' }];
+ensureVolumeSubpaths(vmounts as any, 'img');
+check('subpath bootstrap runs once', dockerCalls() === 1);
+ensureVolumeSubpaths(vmounts as any, 'img');
+check('subpath bootstrap cached', dockerCalls() === 1);
+ensureVolumeSubpaths([...vmounts, { volume: 'vol1', dst: '/home/y', subpath: 'work/b' }] as any, 'img');
+check('subpath bootstrap reruns on new subpath', dockerCalls() === 2);
+
+const fakeHome = mkdtempSync(join(tmpdir(), 'fakehome-'));
+writeFileSync(join(fakeHome, '.gitconfig'), '[user]\n');
+const realHome = process.env.HOME;
+process.env.HOME = fakeHome;
+const before = dockerCalls();
+ensureSandboxGitconfig('vol-git', 'img');
+check('gitconfig copy runs once', dockerCalls() === before + 1);
+ensureSandboxGitconfig('vol-git', 'img');
+check('gitconfig copy cached', dockerCalls() === before + 1);
+writeFileSync(join(fakeHome, '.gitconfig'), '[user]\n  name = x\n');
+ensureSandboxGitconfig('vol-git', 'img');
+check('gitconfig copy reruns when source changes', dockerCalls() === before + 2);
+process.env.HOME = realHome;
+
 if (fail) { console.log(`\n${fail} failure(s)`); process.exit(1); }
 console.log('\nAll docker-socket checks passed');

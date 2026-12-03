@@ -27,7 +27,7 @@
 import { getUserAllowedDirs, getUserRole, isRegisteredUser } from './users.js';
 import { writeAgentAccess } from './auth.js';
 import { lstatSync, readlinkSync } from 'fs';
-import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, copyFileSync, rmSync, symlinkSync, readFileSync, writeFileSync, renameSync } from 'fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, realpathSync, copyFileSync, rmSync, symlinkSync, readFileSync, writeFileSync, renameSync, statSync } from 'fs';
 import { randomUUID } from 'crypto';
 import { invalidateCache, setExtraEnabled, getAvailableExtras, ALWAYS_ENABLED_EXTRAS, RETIRED_EXTRAS, DEFAULT_ENABLED_EXTRAS, writeSavedExtras, desiredExtras, getAlwaysEnabledExtras } from './user-settings.js';
 import { execFileSync } from 'node:child_process';
@@ -410,6 +410,14 @@ export function ensureSandboxGitconfig(volume: string, image: string): void {
   const home = process.env.HOME || '/home/autere';
   const src = join(home, '.gitconfig');
   if (!existsSync(src)) return;
+  // Skip the copy container when this volume already holds this exact file
+  // (size+mtime): a copy that succeeded once never needs repeating otherwise.
+  let stamp: string;
+  try {
+    const st = statSync(src);
+    stamp = `${volume}|${st.size}|${st.mtimeMs}`;
+  } catch { return; }
+  if (copiedGitconfigs.has(stamp)) return;
   const uid = process.getuid?.() ?? 1001;
   const gid = process.getgid?.() ?? uid;
   const script = 'cp "/srchome/.gitconfig" "/h/.gitconfig.tmp"'
@@ -421,6 +429,7 @@ export function ensureSandboxGitconfig(volume: string, image: string): void {
       // docker-volume/binds transparently (same mechanisms as work roots).
       '-v', `${home}:/srchome:ro`, '-v', `${volume}:/h`, image, '-c', script],
       { stdio: 'ignore', timeout: 30000 });
+    copiedGitconfigs.add(stamp);
   } catch (e: any) {
     log.piEnv.warn?.(`sandbox gitconfig copy failed: ${String(e && e.message || e)}`);
   }
@@ -434,6 +443,13 @@ export function volumeSubpathCommand(subs: string[], uid: number, gid: number): 
     + `${uid}:${gid} "/v/$s" "$(dirname "/v/$s")" || true; }; done`;
   return { script, args: ['autere-subpaths', ...subs] };
 }
+
+/** Per-process memo of completed bootstrap containers: a spawn pays for
+ *  them once instead of a `docker run` (~0.5-0.6s each, synchronous and
+ *  event-loop blocking) every time. Dirs/files are only ever added by these
+ *  bootstraps, so a success stays valid for the backend's lifetime. */
+const sweptSubpaths = new Set<string>();
+const copiedGitconfigs = new Set<string>();
 
 /** Docker's volume-subpath mount fails container creation when the
  *  subpath doesn't exist inside the volume (moby#47842) — the daemon never
@@ -453,9 +469,12 @@ export function ensureVolumeSubpaths(mounts: SandboxMount[], image: string): voi
     // One container per volume: test each subpath, mkdir+chown only the
     // missing ones. mkdir -p is a no-op for existing dirs — never destructive.
     const { script, args } = volumeSubpathCommand(subs, uid, gid);
+    const key = `${image}|${vol}|${uid}:${gid}|${[...subs].sort().join('\n')}`;
+    if (sweptSubpaths.has(key)) continue;
     try {
       execFileSync('docker', ['run', '--rm', '-u', '0', '--entrypoint', 'sh', '-v', `${vol}:/v`, image,
         '-c', script, ...args], { stdio: 'ignore', timeout: 30000 });
+      sweptSubpaths.add(key);
     } catch (e: any) {
       log.rpc?.warn?.(`volume subpath prep failed for ${vol}: ${String(e && e.message || e)}`);
     }
