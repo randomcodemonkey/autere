@@ -5,8 +5,9 @@
  * in RPC mode and communicate via JSON lines on stdin/stdout.
  */
 
-import { spawn, ChildProcess } from 'node:child_process';
+import { spawn, execFileSync, ChildProcess } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { hostname } from 'node:os';
 import { StringDecoder } from 'node:string_decoder';
 import { join } from 'node:path';
 import type {
@@ -34,6 +35,24 @@ export interface RpcImage {
   /** base64-encoded image data (no data: URL prefix) */
   data: string;
   mimeType: string;
+}
+
+/**
+ * Name of the container this backend runs in — the `parent` label stamped on
+ * every sandbox it spawns. Outside docker that is just 'autere'; inside, the
+ * container's own docker name (hostname is the short id by default, so ask
+ * the daemon and fall back to the hostname when the socket is unreachable).
+ */
+function ownContainerName(): string {
+  const host = hostname();
+  if (!existsSync('/.dockerenv')) return 'autere';
+  try {
+    const name = execFileSync('docker', ['inspect', '--format', '{{.Name}}', host], {
+      encoding: 'utf-8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (name) return name.replace(/^\//, '');
+  } catch {}
+  return host || 'autere';
 }
 
 // ── Types ──
@@ -207,6 +226,7 @@ export class MonitorRpcClient {
       'docker', 'run',
       '-w', cwd,
       '--rm', '-i', '--init', '--network', 'host',
+      '--label', `parent=${ownContainerName()}`,
       ...(process.env.AUTERE_E2E_RUN_ID ? ['--label', `autere.e2e.run=${process.env.AUTERE_E2E_RUN_ID}`] : []),
       '--user', `${uid}:${gid}`,
       // Supplementary GID of the socket: docker run only sets ONE --user

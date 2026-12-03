@@ -2,7 +2,7 @@
  * docker.sock permission guards (users.ts) + sandbox argv (rpc-client).
  * Run: npx tsx cypress/component/support/docker-socket.check.ts
  */
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -63,10 +63,13 @@ const withSock = argvFor(true).join(' ');
 const withoutSock = argvFor(false);
 check('argv mounts sock', withSock.includes('/var/run/docker.sock') && withSock.includes('--group-add'));
 check('argv clean without', !withoutSock.join(' ').includes('docker.sock'));
-check('no e2e label outside harness', !withoutSock.includes('--label'));
+// Own-container tag: 'autere' outside docker, the container's name inside.
+const parentLabel = (argv: string[]) => (argv.join(' ').match(/(?:^|\s)parent=(\S+)/) || [])[1];
+check('parent label present', !!parentLabel(withoutSock));
+check('parent label outside docker', existsSync('/.dockerenv') || parentLabel(withoutSock) === 'autere');
 process.env.AUTERE_E2E_RUN_ID = '01234567-89ab-cdef-0123-456789abcdef';
 const labeled = argvFor(false);
-check('e2e run label attached', labeled.includes('--label') && labeled.includes('autere.e2e.run=01234567-89ab-cdef-0123-456789abcdef'));
+check('e2e run label attached', labeled.includes('autere.e2e.run=01234567-89ab-cdef-0123-456789abcdef') && labeled.includes(`parent=${parentLabel(withoutSock)}`));
 if (originalRunId === undefined) delete process.env.AUTERE_E2E_RUN_ID;
 else process.env.AUTERE_E2E_RUN_ID = originalRunId;
 
