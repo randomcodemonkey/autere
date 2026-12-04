@@ -109,6 +109,10 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
     () => [...(models || [])].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id)),
     [models],
   );
+  // A session model can carry a provider the catalog does not know (a session
+  // written by another env, a model saved before a provider rename); the
+  // highlight then falls back to matching the id alone.
+  const providerInCatalog = !!model?.provider && modelsList.some((m) => m.provider === model.provider);
   // Group by provider when the catalog spans more than one: with a single
   // provider the flat alphabetical list (and its per-row provider badge)
   // stays exactly as before.
@@ -377,7 +381,7 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
                     {groupModels.map((m: AvailableModel) => (
                       <div
                         key={`${m.provider}/${m.id}`}
-                        className={`chat-model-item${m.id === (activeModelId ?? model?.id) && (!model?.provider || m.provider === model.provider) ? ' active' : ''}`}
+                        className={`chat-model-item${m.id === (activeModelId ?? model?.id) && (!providerInCatalog || m.provider === model.provider) ? ' active' : ''}`}
                         onClick={() => selectModel(m.provider, m.id)}
                       >
                         <span className="model-dot" />
