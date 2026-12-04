@@ -103,6 +103,7 @@ import { randomUUID, createHash } from 'crypto';
 import { vapidPublicKey, saveSubscription, deleteSubscription, validateSubscription, sendNotification } from './notifications.js';
 import { validateNotificationContent } from '../shared/notifications.js';
 import { listIssues, upsertIssue, acknowledgeIssue, deleteIssue, validateIssueInput, type IssueSeverity } from './issues.js';
+import { listTools, getTool, saveTool, deleteTool, validateToolInput, validateToolArgs, runScriptedTool, ToolRunError } from './scripted-tools.js';
 import { API, API_PREFIX } from '../shared/api-paths.js';
 import { TASK_REPORT_MARKER, basePromptText, parseCookies } from '../shared/format.js';
 import { canRunTaskScripts } from '../shared/tasks.js';
@@ -266,6 +267,8 @@ const RE = {
   file: new RegExp(`^${API_PREFIX}/files/([a-zA-Z0-9._%~-]+)$`),
   mcpServer: new RegExp(`^${API_PREFIX}/settings/mcp/([\\w-]+)$`),
   issuesItem: new RegExp(`^${API_PREFIX}/issues/([\\w.-]+)$`),
+  toolsItem: new RegExp(`^${API_PREFIX}/tools/([\\w.-]+)$`),
+  toolsRun: new RegExp(`^${API_PREFIX}/tools/([\\w.-]+)/run$`),
 };
 
 const STATIC_MIME: Record<string, string> = {
@@ -2634,6 +2637,92 @@ ${text.trim()}`).catch((err) => settle(err as Error));
       if (!id || !deleteIssue(c.user, id)) { sendJSON(c.res, { success: false, error: 'Issue not found' }, 404); return; }
       broadcastToUser(c.user, { type: 'issues' });
       sendJSON(c.res, { success: true });
+    },
+  });
+
+  // ── Scripted tools (global library, admin-managed) ──
+  // Every client sees the list change, not just the editor's user.
+  const broadcastTools = () => { for (const u of hubUsers()) broadcastToUser(u, { type: 'tools' }); };
+
+  route({
+    method: 'GET', path: API.tools.list, template: `${API_PREFIX}/tools`,
+    role: 'chat', tag: 'Tools', summary: 'List scripted tools with their source, resolved parameters and enabled state',
+    handler: (c) => sendJSON(c.res, { success: true, data: listTools() }),
+  });
+
+  route({
+    method: 'POST', path: API.tools.list, template: `${API_PREFIX}/tools`,
+    role: 'admin', tag: 'Tools', summary: 'Create a scripted tool (body: name, description, script defining toolCall(), enabled, timeoutMs up to 300000)', status: 201,
+    handler: async (c) => {
+      const body = await readBody(c.req);
+      const invalid = validateToolInput(body);
+      if (invalid) { sendJSON(c.res, { success: false, error: invalid }, 400); return; }
+      if (getTool(String(body.name).trim())) {
+        sendJSON(c.res, { success: false, error: `tool "${String(body.name).trim()}" already exists` }, 409);
+        return;
+      }
+      try {
+        const { tool } = saveTool(body, c.user);
+        broadcastTools();
+        sendJSON(c.res, { success: true, data: tool }, 201);
+      } catch (err: any) {
+        sendJSON(c.res, { success: false, error: `Failed to save tool: ${err?.message || err}` }, 500);
+      }
+    },
+  });
+
+  route({
+    method: 'PUT', path: RE.toolsItem, template: `${API_PREFIX}/tools/{name}`,
+    role: 'admin', tag: 'Tools', summary: 'Create or replace the scripted tool named in the path (body: name, description, script, enabled, timeoutMs)',
+    handler: async (c, m) => {
+      const name = decodeParam(m![1]);
+      if (!name) { sendJSON(c.res, { success: false, error: 'invalid tool name' }, 400); return; }
+      const body = await readBody(c.req);
+      const invalid = validateToolInput({ ...body, name });
+      if (invalid) { sendJSON(c.res, { success: false, error: invalid }, 400); return; }
+      try {
+        const { tool, created } = saveTool({ ...body, name }, c.user);
+        broadcastTools();
+        sendJSON(c.res, { success: true, data: { ...tool, created } });
+      } catch (err: any) {
+        sendJSON(c.res, { success: false, error: `Failed to save tool: ${err?.message || err}` }, 500);
+      }
+    },
+  });
+
+  route({
+    method: 'DELETE', path: RE.toolsItem, template: `${API_PREFIX}/tools/{name}`,
+    role: 'admin', tag: 'Tools', summary: 'Delete a scripted tool',
+    handler: (c, m) => {
+      const name = decodeParam(m![1]);
+      if (!name || !deleteTool(name)) { sendJSON(c.res, { success: false, error: 'Tool not found' }, 404); return; }
+      broadcastTools();
+      sendJSON(c.res, { success: true });
+    },
+  });
+
+  route({
+    method: 'POST', path: RE.toolsRun, template: `${API_PREFIX}/tools/{name}/run`,
+    role: 'chat', tag: 'Tools', summary: 'Run an enabled scripted tool in a jailed process (body: { args: { <toolCall parameter>: value } })',
+    handler: async (c, m) => {
+      const name = decodeParam(m![1]);
+      const tool = name ? getTool(name) : undefined;
+      if (!tool) { sendJSON(c.res, { success: false, error: 'Tool not found' }, 404); return; }
+      if (!tool.enabled) { sendJSON(c.res, { success: false, error: `tool "${tool.name}" is disabled` }, 409); return; }
+      const body = await readBody(c.req);
+      const args = body?.args ?? {};
+      if (typeof args !== 'object' || args === null || Array.isArray(args)) {
+        sendJSON(c.res, { success: false, error: 'args must be an object of the tool\'s parameters' }, 400);
+        return;
+      }
+      const invalid = validateToolArgs(tool, args);
+      if (invalid) { sendJSON(c.res, { success: false, error: invalid }, 400); return; }
+      try {
+        const run = await runScriptedTool(tool, args);
+        sendJSON(c.res, { success: true, data: run });
+      } catch (err: any) {
+        sendJSON(c.res, { success: false, error: err instanceof ToolRunError ? err.message : `Tool run failed: ${err?.message || err}` }, 500);
+      }
     },
   });
 

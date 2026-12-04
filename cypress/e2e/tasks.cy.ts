@@ -3,7 +3,7 @@
  * edit, delete.
  */
 
-import { waitForBackend, warmUpSession } from './support/helpers';
+import { waitForBackend, warmUpSession, openView } from './support/helpers';
 
 describe('autere — scheduled tasks', () => {
   const TASK_NAME = `e2e-task-${Date.now()}`;
@@ -12,7 +12,7 @@ describe('autere — scheduled tasks', () => {
   beforeEach(() => { cy.visit('/'); });
 
   function openTasks() {
-    cy.get('.view-btn-tasks').click();
+    openView('Tasks');
     cy.get('.scheduled-card').should('be.visible');
   }
 

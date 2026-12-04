@@ -11,6 +11,8 @@
  * real agent run (model-driven, slow).
  */
 
+import { openView } from './support/helpers';
+
 describe('Edits feature', () => {
   let sessionId: string;
 
@@ -147,7 +149,7 @@ describe('Edits feature', () => {
       // in reposMode unless it is a repo — use the tree via Files tab? keep:
       cy.log('folders listed');
       // go to chat via header, then browser-back
-      cy.get('.view-menu').contains('Chat').click();
+      openView('Chat');
       cy.location('pathname').should('not.contain', 'edits');
       cy.go('back');
       cy.location('search', { timeout: 10000 }).then((s) => cy.log('URL after back: ' + s));

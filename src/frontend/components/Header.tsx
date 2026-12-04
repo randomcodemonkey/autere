@@ -5,7 +5,7 @@ import type { SessionInfo } from '../types';
 import { PinIcon } from './PinIcon';
 import { apiJSON, apiSend } from '../api';
 
-export type ViewId = 'status' | 'sessions' | 'chat' | 'settings' | 'tasks' | 'issues' | 'edits' | 'users' | 'user';
+export type ViewId = 'status' | 'sessions' | 'chat' | 'settings' | 'tasks' | 'issues' | 'tools' | 'edits' | 'users' | 'user';
 
 const VIEW_LABELS: Record<ViewId, string> = {
   status: 'Status',
@@ -14,6 +14,7 @@ const VIEW_LABELS: Record<ViewId, string> = {
   settings: 'Settings',
   tasks: 'Tasks',
   issues: 'Issues',
+  tools: 'Tools',
   user: 'User',
   edits: 'Files',
   users: 'Users',
@@ -174,7 +175,7 @@ export const Header: React.FC<HeaderProps> = ({
   };
 
   // Users management is admin-only
-  const viewIds: ViewId[] = ['status', 'sessions', 'chat', 'edits', 'settings', 'tasks', 'issues', 'user'];
+  const viewIds: ViewId[] = ['status', 'sessions', 'chat', 'edits', 'settings', 'tasks', 'issues', 'tools', 'user'];
   if (userRole === 'admin') viewIds.push('users');
 
   return (
@@ -229,21 +230,7 @@ export const Header: React.FC<HeaderProps> = ({
         })}
       </div>
       <div className="header-menu">
-        {/* Desktop: inline segmented menu (status item hidden via CSS) */}
-        <nav className="view-menu" aria-label="Views">
-          {viewIds.map((id) => (
-            <button
-              key={id}
-              className={`view-btn view-btn-${id}${activeView === id ? ' active' : ''}`}
-              onClick={() => onViewChange(id)}
-            >
-              {VIEW_LABELS[id]}
-              {id === 'issues' && issueBadge > 0 && <span className="view-badge">{issueBadge > 99 ? '99+' : issueBadge}</span>}
-            </button>
-          ))}
-        </nav>
-
-        {/* Mobile: hamburger dropdown, label shows the active view */}
+        {/* Always the hamburger dropdown — the menu no longer fits inline */}
         <div className="view-menu-mobile">
           <button
             className="view-menu-toggle"

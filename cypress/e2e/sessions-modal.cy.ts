@@ -3,7 +3,7 @@
  * session must not spawn pi; sending must. One model turn.
  */
 
-import { waitForBackend, seedIdleSession, openSessionsModal } from './support/helpers';
+import { waitForBackend, seedIdleSession, openSessionsModal, openView } from './support/helpers';
 
 describe('autere — sessions modal', () => {
   before(() => { waitForBackend(); });
@@ -51,14 +51,14 @@ describe('autere — sessions modal', () => {
       openSessionsModal();
       cy.get('.session-current-id', { timeout: 5000 }).should('exist');
       // Back to chat closes the sessions view
-      cy.get('.view-btn-chat').click();
+      openView('Chat');
       cy.get('.sessions-page').should('not.exist');
     });
 
     it('lists available sessions in the sessions view', () => {
       openSessionsModal();
       cy.get('.session-item', { timeout: 5000 }).should('have.length.greaterThan', 0);
-      cy.get('.view-btn-chat').click();
+      openView('Chat');
       cy.get('.sessions-page').should('not.exist');
     });
   });

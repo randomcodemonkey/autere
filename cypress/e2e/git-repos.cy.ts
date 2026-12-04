@@ -8,6 +8,8 @@
  * git init on a non-repo folder, and per-file Editor/Commits tabs.
  */
 
+import { openView } from './support/helpers';
+
 describe('Git repositories feature', () => {
   let scratch: string;
   let settingsSnapshot: any;
@@ -46,12 +48,12 @@ describe('Git repositories feature', () => {
           if ($b.find('.files-row.files-root').length >= 2) return;
           if (attempt > 15) throw new Error('repositories root rows never rendered');
           if (!$b.find('.edits-tabs').length) {
-            cy.get('.view-menu .view-btn-edits', { timeout: 15000 }).click({ timeout: 15000 });
+            openView('Files');
           }
           cy.get('body', { timeout: 15000 }).then(($b2) => {
             if (!$b2.find('.edits-tabs').length) {
               // Bounced back — click again instead of asserting and failing
-              cy.get('.view-menu .view-btn-edits').click();
+              openView('Files');
             }
           });
           cy.get('.edits-tabs', { timeout: 15000 }).should('be.visible')

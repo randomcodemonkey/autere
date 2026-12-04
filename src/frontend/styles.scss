@@ -656,56 +656,8 @@ body {
 }
 
 // -- View menu (header) ---------------------------------------------------------
-.view-menu {
-  height: 100%;
-  display: inline-flex;
-  align-items: stretch;
-  gap: 0;
-  background: var(--c-surface);
-  border: none;
-  border-left: 1px solid var(--c-border);
-  border-radius: 0;
-  padding: 0 0.15rem;
-}
-
-.view-btn {
-  background: none;
-  border: none;
-  color: var(--c-muted);
-  font-size: 0.65rem;
-  font-weight: 500;
-  padding: 0 0.75rem;
-  border-radius: 0;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-  // Label + optional badge sit on one centered row (button text centering
-  // alone left the badge on a different baseline).
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-
-  &:hover {
-    color: var(--c-text-muted);
-    background: var(--c-surface-3);
-  }
-
-  &.active {
-    background: var(--c-border);
-    color: var(--c-text);
-  }
-}
-
-@media (min-width: 769px) {
-  .view-btn-status {
-    display: none;
-  }
-
-  .view-menu-mobile {
-    display: none;
-  }
-}
-
-// Mobile: hamburger dropdown (segmented menu is too tight a fit)
+// Always a hamburger dropdown (mobile AND desktop) — the view list outgrew the
+// inline segmented menu; the label shows the active view.
 .view-menu-mobile {
   position: relative;
 }
@@ -789,10 +741,6 @@ body {
     // Session tab sits flush against the menu (gap 0) — halve the logo gap
     // so both edges of the tab read the same
     h1 { margin-right: 0.5rem; }
-  }
-
-  .view-menu {
-    display: none;
   }
 
   // Halve all card side padding on mobile
@@ -1121,7 +1069,8 @@ body {
   }
 
   #main-app.view-tasks .chat-wrapper .scheduled-card,
-  #main-app.view-issues .chat-wrapper .issues-card {
+  #main-app.view-issues .chat-wrapper .issues-card,
+  #main-app.view-tools .chat-wrapper .tools-card {
     border-radius: 0 0 0.75rem 0.75rem;
     border-color: transparent;
   }
@@ -5842,4 +5791,45 @@ textarea.skills-textarea {
   &.issue-severity-warning { color: var(--c-warning); }
   &.issue-severity-error { color: var(--c-danger-strong); }
   &.issue-severity-critical { color: var(--c-white); background: var(--c-danger-strong); padding: 0 0.3rem; border-radius: 0.3rem; }
+}
+
+.tools-card {
+  .tools-empty { padding: 0.5rem; }
+  .tool-name {
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    white-space: nowrap;
+  }
+  // The name opens the tool (edit for admins, read-only source for others)
+  .tool-name-btn {
+    background: none;
+    border: none;
+    padding: 0;
+    font: inherit;
+    color: var(--c-link, var(--c-info));
+    cursor: pointer;
+    &:hover { text-decoration: underline; }
+  }
+  .tool-description { width: 100%; overflow-wrap: anywhere; }
+  .tool-params {
+    font-family: 'SF Mono', 'Fira Code', monospace;
+    white-space: nowrap;
+    color: var(--c-text-faint);
+  }
+  .tool-timeout { white-space: nowrap; color: var(--c-text-faint); }
+  .tool-access { white-space: nowrap; color: var(--c-text-faint); }
+  .tool-state { white-space: nowrap; }
+  .tool-state-on { color: var(--c-success); }
+  .tool-state-off { color: var(--c-text-faint); }
+  .tool-disabled .tool-name { color: var(--c-text-faint); }
+  .tool-delete:hover { color: var(--c-danger, var(--c-danger-strong)); }
+  .tools-hint { padding: 0.5rem; }
+}
+
+.modal-tools {
+  width: min(52rem, 94vw);
+  textarea.tool-script-input {
+    min-height: 18rem;
+    white-space: pre;
+    font-size: 0.75rem;
+  }
 }

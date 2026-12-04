@@ -10,6 +10,7 @@ const EditsPage = lazy(() => import('../components/EditsPage').then((m) => ({ de
 import { UsersCard } from '../components/UsersCard';
 import { UserCard } from '../components/UserCard';
 import { IssuesPage } from '../components/IssuesPage';
+import { ToolsPage } from '../components/ToolsPage';
 import { StreamCard } from '../components/StreamCard';
 import ErrorBoundary from '../components/ErrorBoundary';
 import { Modal } from '../components/Modal';
@@ -20,7 +21,7 @@ import { apiJSON, apiBody, apiSend, JSON_HEADERS } from '../api';
 import { uiSessionName } from '../session-name';
 import { useSessionStream } from '../hooks/useSessionStream';
 import { ExtensionUiModal } from '../components/ExtensionUiModal';
-import type { SSEMessage, SessionInfo, Issue } from '../types';
+import type { SSEMessage, SessionInfo, Issue, ToolScript } from '../types';
 import { getStored, setStored } from '../storage';
 
 /** Combine base auth/SSE status with session streaming state */
@@ -52,6 +53,7 @@ function resolveView(view: string | undefined, userRole: string | null): ViewId 
     case 'sessions':
     case 'tasks':
     case 'issues':
+    case 'tools':
     case 'edits':
     case 'user':
       return view;
@@ -79,6 +81,8 @@ interface AppPageProps {
   tasksVersion: number;
   /** Counter bumped by the backend's 'issues' SSE event */
   issuesVersion: number;
+  /** Counter bumped by the backend's 'tools' SSE event */
+  toolsVersion: number;
 }
 
 export function AppPage({
@@ -96,6 +100,7 @@ export function AppPage({
   sseConnect,
   tasksVersion,
   issuesVersion,
+  toolsVersion,
 }: AppPageProps) {
   const { sessionId: urlSessionId, view } = useParams<{ sessionId?: string; view?: string }>();
   const navigate = useNavigate();
@@ -176,6 +181,19 @@ export function AppPage({
     }
   }, []);
   useEffect(() => { if (authenticated) void refreshIssues(); }, [authenticated, refreshIssues, issuesVersion]);
+  // Scripted tools: a global library, so any user may edit one (admin) and
+  // every client refreshes on the backend's 'tools' event.
+  const [tools, setTools] = useState<ToolScript[]>([]);
+  const [toolsError, setToolsError] = useState<string | null>(null);
+  const refreshTools = useCallback(async () => {
+    try {
+      setTools((await apiJSON<ToolScript[]>(API.tools.list)) ?? []);
+      setToolsError(null);
+    } catch (err: any) {
+      setToolsError(`Failed to load tools: ${err.message}`);
+    }
+  }, []);
+  useEffect(() => { if (authenticated) void refreshTools(); }, [authenticated, refreshTools, toolsVersion]);
 
   const handleTogglePinnedSession = useCallback((session: SessionInfo) => {
     if (!session.sessionFile) return;
@@ -514,6 +532,11 @@ export function AppPage({
           {activeView === 'issues' && (
             <ErrorBoundary key="v-issues" name="Issues">
               <IssuesPage issues={issues} loadError={issuesError} onRefresh={refreshIssues} />
+            </ErrorBoundary>
+          )}
+          {activeView === 'tools' && (
+            <ErrorBoundary key="v-tools" name="Tools">
+              <ToolsPage tools={tools} loadError={toolsError} onRefresh={refreshTools} userRole={userRole} />
             </ErrorBoundary>
           )}
           {activeView === 'edits' && (

@@ -3,7 +3,7 @@
  * (add/remove); the mutations net out like they did in the monolith.
  */
 
-import { waitForBackend, warmUpSession, openSettings, openSettingsSection, openModelsSection, modelsSection } from './support/helpers';
+import { waitForBackend, warmUpSession, openSettings, openSettingsSection, openModelsSection, modelsSection, openView } from './support/helpers';
 
 describe('autere — settings', () => {
   before(function() { this.timeout(60000); waitForBackend(); warmUpSession(); });
@@ -98,7 +98,7 @@ describe('autere — settings', () => {
   });
 
   it('Sessions view button opens the sessions page', () => {
-    cy.get('.view-btn-sessions').click();
+    openView('Sessions');
     cy.get('.sessions-page').should('be.visible');
   });
 

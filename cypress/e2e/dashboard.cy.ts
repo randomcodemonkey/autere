@@ -3,7 +3,7 @@
  * usage display, system card, view menu, collapse, filters, responsive.
  */
 
-import { waitForBackend, openSettings } from './support/helpers';
+import { waitForBackend, openSettings, openView } from './support/helpers';
 
 describe('autere — dashboard', () => {
   before(() => { waitForBackend(); });
@@ -106,24 +106,24 @@ describe('autere — dashboard', () => {
   });
 
   describe('View Menu', () => {
-    it('shows chat, status and settings views in the menu', () => {
-      cy.get('.view-btn-chat').should('exist');
-      cy.get('.view-btn-status').should('exist');
-      cy.get('.view-btn-settings').should('exist');
+    it('lists every view in the hamburger menu', () => {
+      cy.get('.view-menu-toggle').click({ force: true });
+      ['Agent/System', 'Sessions', 'Chat', 'Files', 'Settings', 'Tasks', 'Issues', 'Tools', 'User']
+        .forEach((label) => cy.get('.view-menu-item').contains(label).should('exist'));
     });
 
     it('highlights the active view', () => {
-      cy.get('.view-btn-chat').should('have.class', 'active');
-      cy.get('.view-btn-settings').click();
-      cy.get('.view-btn-settings').should('have.class', 'active');
-      cy.get('.view-btn-chat').click();
-      cy.get('.view-btn-chat').should('have.class', 'active');
+      cy.get('.view-menu-label').should('contain', 'Chat');
+      openView('Settings');
+      cy.get('.view-menu-label').should('contain', 'Settings');
+      openView('Chat');
+      cy.get('.view-menu-label').should('contain', 'Chat');
     });
 
     it('switches to settings view and back', () => {
       openSettings();
       cy.url().should('match', /\/session\/[^/]+\/settings$/);
-      cy.get('.view-btn-chat').click();
+      openView('Chat');
       cy.get('.stream-card').should('exist');
       cy.url().should('match', /\/session\/[^/]+$/);
     });

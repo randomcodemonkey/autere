@@ -13,6 +13,10 @@
  *   autere_persona            — list personas / bind one to this session
  *   autere_issue              — create/update an issue in the Issues view
  *   autere_issues             — list/find issues, acknowledge or delete one
+ *   autere_tools              — the scripted-tool library (source on request)
+ *   autere_save_tool          — create/replace a scripted tool (admin)
+ *   autere_delete_tool        — remove a scripted tool (admin)
+ *   autere_run_tool           — call a scripted tool with its arguments
  *   send_notification         — OS-level notification on the user's devices
  *   agui_activity             — structured UI surface for AG-UI clients
  *
@@ -699,6 +703,108 @@ export default function (pi: ExtensionAPI) {
 
 			await api("DELETE", `/issues/${encodeURIComponent(id)}`, undefined, signal);
 			return ok(`Deleted issue "${id}".`, { deleted: id });
+		},
+	});
+
+	pi.registerTool({
+		name: "autere_tools",
+		label: "List scripted tools",
+		promptSnippet: "autere_tools — the autere scripted-tool library (names, parameters, enabled state)",
+		description:
+			"List the autere scripted-tool library: small JavaScript tools an admin keeps on the Tools page. Each tool is one `toolCall(...)` function; the arguments named in its source are the parameters a caller passes.\n\n" +
+			"Without `name` this returns every tool with its description, parameters, enabled state and timeout. With `name` it also returns the tool's full source.",
+		parameters: Type.Object({
+			name: Type.Optional(Type.String({ description: "Return this tool's full source too" })),
+		}),
+		async execute(_toolCallId, params, signal) {
+			const all: any[] = (await api("GET", "/tools", undefined, signal)) ?? [];
+			const name = String(params.name ?? "").trim();
+			const tools = name ? all.filter((t) => t.name === name) : all;
+			if (tools.length === 0) {
+				return ok(name ? `No tool named "${name}".` : "No scripted tools are defined.", { tools: [] });
+			}
+			const lines = tools.map((t) => {
+				const args = (t.params ?? []).map((p: any) => p.name + (p.required ? "" : "?")).join(", ");
+				const access = [t.allowFs ? "fs" : "", t.allowNet ? "net" : ""].filter(Boolean).join(" ") || "none";
+				const head = `${t.enabled ? "(enabled)" : "(disabled)"} ${t.name} — ${String(t.description ?? "").replace(/\s+/g, " ").trim()} — parameters: ${args || "none"} — timeout ${Math.round((t.timeoutMs ?? 0) / 1000)}s — access: ${access}`;
+				return name ? `${head}\n${t.script}` : head;
+			});
+			return ok(lines.join("\n\n"), { tools });
+		},
+	});
+
+	pi.registerTool({
+		name: "autere_save_tool",
+		label: "Create / update scripted tool",
+		promptSnippet: "autere_save_tool — create or replace a scripted tool (admin)",
+		description:
+			"Create or replace a scripted tool in the autere Tools library (admins only — the backend refuses other roles). A tool is the source of one `toolCall(...)` function plus a description; the function's parameter names become the arguments callers pass.\n\n" +
+			"The script runs in its own jailed process with no environment. `allowFs` gives it an EMPTY, throwaway directory as its entire filesystem (read/write, deleted after the run — never the host tree); `allowNet` lets it open network connections. Both default to false. It must return a JSON-serializable value (what the caller gets back); `console.log` output is captured separately. `timeoutMs` caps a run (max 300000). The save replaces the tool of the same name.",
+		parameters: Type.Object({
+			name: Type.String({ description: "Tool name (1-100 letters, digits, \".\", \"_\" or \"-\")" }),
+			description: Type.String({ description: "What the tool does — callers see this" }),
+			script: Type.String({ description: "JavaScript defining `function toolCall(...)` (or `const toolCall = async (...) => ...`)" }),
+			enabled: Type.Optional(Type.Boolean({ description: "Callable (default true)" })),
+			allowFs: Type.Optional(Type.Boolean({ description: "Filesystem access to an empty throwaway directory (default false)" })),
+			allowNet: Type.Optional(Type.Boolean({ description: "Network access (default false)" })),
+			timeoutMs: Type.Optional(Type.Number({ description: "Run timeout in milliseconds, 1000-300000 (default 30000)" })),
+		}),
+		async execute(_toolCallId, params, signal) {
+			const name = String(params.name ?? "").trim();
+			const tool = await api("PUT", `/tools/${encodeURIComponent(name)}`, {
+				name,
+				description: params.description,
+				script: params.script,
+				enabled: params.enabled,
+				allowFs: params.allowFs,
+				allowNet: params.allowNet,
+				timeoutMs: params.timeoutMs,
+			}, signal);
+			const args = (tool?.params ?? []).map((p: any) => p.name + (p.required ? "" : "?")).join(", ") || "none";
+			const access = [tool?.allowFs ? "fs" : "", tool?.allowNet ? "net" : ""].filter(Boolean).join(" ") || "none";
+			return ok(
+				`${tool?.created ? "Created" : "Updated"} tool "${tool?.name}" — parameters: ${args}, ${tool?.enabled ? "enabled" : "disabled"}, timeout ${Math.round((tool?.timeoutMs ?? 0) / 1000)}s, access: ${access}.`,
+				{ tool },
+			);
+		},
+	});
+
+	pi.registerTool({
+		name: "autere_delete_tool",
+		label: "Delete scripted tool",
+		promptSnippet: "autere_delete_tool — remove a scripted tool (admin)",
+		description: "Remove a scripted tool from the autere Tools library for good (admins only). Only delete on the user's instruction or when you created the tool yourself and it is obsolete.",
+		parameters: Type.Object({
+			name: Type.String({ description: "Tool name" }),
+		}),
+		async execute(_toolCallId, params, signal) {
+			const name = String(params.name ?? "").trim();
+			if (!name) throw new Error("name is required");
+			await api("DELETE", `/tools/${encodeURIComponent(name)}`, undefined, signal);
+			return ok(`Deleted tool "${name}".`, { deleted: name });
+		},
+	});
+
+	pi.registerTool({
+		name: "autere_run_tool",
+		label: "Run scripted tool",
+		promptSnippet: "autere_run_tool — call a scripted tool with its declared arguments",
+		description:
+			"Call a scripted tool from the autere Tools library. Pass every argument the tool's `toolCall(...)` declares in `args` (use autere_tools to see them); unknown or missing required arguments are refused. Disabled tools cannot run.\n\n" +
+			"The run happens in a separate jailed process and is killed at the tool's timeout, so it can never hang the session. Returns the tool's returned value plus any console output it wrote.",
+		parameters: Type.Object({
+			name: Type.String({ description: "Tool name" }),
+			args: Type.Optional(Type.Record(Type.String(), Type.Any(), { description: "The tool's parameters, keyed by name" })),
+		}),
+		async execute(_toolCallId, params, signal) {
+			const name = String(params.name ?? "").trim();
+			if (!name) throw new Error("name is required");
+			const run = await api("POST", `/tools/${encodeURIComponent(name)}/run`, { args: params.args ?? {} }, signal);
+			const output = run?.output ? `\nconsole output:\n${clip(run.output, 2000)}` : "";
+			return ok(
+				`Tool "${name}" returned (${run?.durationMs ?? 0}ms):\n${clip(JSON.stringify(run?.result ?? null, null, 2), 4000)}${output}`,
+				{ result: run?.result ?? null, output: run?.output ?? "", durationMs: run?.durationMs ?? 0 },
+			);
 		},
 	});
 

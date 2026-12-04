@@ -140,6 +140,14 @@ export const API = {
     restart: `${P}/backend/restart`,
   },
 
+  // Scripted tools: a global library of small JS tools (admin-managed).
+  // `run` executes the tool's script in a separate jailed process.
+  tools: {
+    list: `${P}/tools`,
+    item: (name: string) => `${P}/tools/${encodeURIComponent(name)}`,
+    run: (name: string) => `${P}/tools/${encodeURIComponent(name)}/run`,
+  },
+
   // Agent-created issues (agent tool + Issues view). POST is an upsert keyed
   // by the issue identifier; PUT acknowledges, DELETE removes.
   issues: {

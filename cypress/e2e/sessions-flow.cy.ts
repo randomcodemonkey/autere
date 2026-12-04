@@ -3,7 +3,7 @@
  * turns for seeding and isolation checks).
  */
 
-import { waitForBackend, openSessionsModal, seedIdleSession } from './support/helpers';
+import { waitForBackend, openSessionsModal, seedIdleSession, openView } from './support/helpers';
 
 describe('autere — session flow', () => {
   before(function() {
@@ -158,7 +158,7 @@ describe('autere — session flow', () => {
       // The sessions view opens while the agent works (viewing, not
       // switching) — and closes back to chat
       openSessionsModal();
-      cy.get('.view-btn-chat').click();
+      openView('Chat');
       cy.get('.sessions-page').should('not.exist');
 
       // Abort the turn from the status card

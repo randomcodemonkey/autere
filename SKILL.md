@@ -235,6 +235,24 @@ src/backend/
   issues.ts             # Agent-created issues (Issues view): per-user
                         # issues.json, upsert by identifier (identical report =
                         # no-op), acknowledge, delete (check: issues.check.ts)
+  scripted-tools.ts     # Scripted tools (Tools view): GLOBAL library in
+                        # ~/.autere/tool-scripts.json — name, description,
+                        # source defining `toolCall(...)`, enabled, timeoutMs,
+                        # allowFs, allowNet (both default false).
+                        # Parameters are parsed from the toolCall signature
+                        # (plain identifiers, `x = default` = optional) and are
+                        # the arguments callers pass. Admin-only writes (route
+                        # role), any user may run an enabled tool. Execution is
+                        # a separate node process jailed with node's permission
+                        # model: empty env, no child processes, and no fs/net
+                        # unless the tool opts in. allowFs gives it an EMPTY
+                        # throwaway directory (cwd + the only fs allow entries,
+                        # deleted after the run) — never the host tree;
+                        # allowNet adds --allow-net. (A literal chroot needs
+                        # CAP_SYS_CHROOT, which the backend user lacks.) Killed
+                        # at the tool's timeout, hard cap 5 min. Result +
+                        # captured console output come back over a stdout
+                        # marker. Check: scripted-tools.check.ts
   extension-handlers.ts # Named extension handlers (9router status, memory, dedup);
                         # enrich(info, user) reads the CALLING user's settings/env
                         # only — applied per user by extensions.ts
@@ -285,6 +303,13 @@ src/frontend/
     IssuesPage.tsx      # Issues view: table (issue, severity, created,
                         # updated, markdown content) newest first; acknowledge +
                         # delete. Header badge = unacknowledged count.
+    ToolsPage.tsx       # Tools view: table (name, description, parameters,
+                        # timeout, access flags fs/net, state); the tool name
+                        # opens the shared modal — editable for admins (New
+                        # Tool / Edit: name, description, timeout s, enabled,
+                        # allowFs, allowNet, script), read-only for everyone
+                        # else. Delete on the row (admin). Mutating actions
+                        # render for admins only.
     ChangesPage.tsx, LoginScreen.tsx,
     NotificationsSection.tsx # Settings → Notifications: subscribes this browser to
                         # Web Push + renders the three per-kind toggles
@@ -774,9 +799,35 @@ personas.json, persona-active.json, persona-markers.json, dedup-stats.json,
 skills/<name>/ — user skill packages, prompts/<name>.md — skill prompt
 templates, autere-agent.json — pi-autere's backend baseUrl+token),
 `~/.autere/users/<user>/` (settings.json, scheduled-tasks/,
-push-subscriptions.json — Web Push, issues.json — agent-created issues), `~/.autere/vapid-keys.json`,
+push-subscriptions.json — Web Push, issues.json — agent-created issues),
+`~/.autere/tool-scripts.json` — scripted tools (global), `~/.autere/vapid-keys.json`,
 `~/.autere/deleted-sessions/`, `~/.autere/monitor-auth-tokens.json`,
 `~/.autere/monitor-last-session.json`.
+
+## Scripted tools (Tools view)
+
+A **scripted tool** is one JavaScript source the admin writes on the Tools
+page; it must define `toolCall(...)`. The function's parameter names are the
+tool's parameters (a `name = default` parameter is optional), so the caller —
+the API or an agent — supplies exactly those arguments; unknown or missing
+required ones are 400s. Scripts are modules (top-level `await`/`import` work)
+and must return a JSON-serializable value.
+
+- API: `GET /api/v1/tools` (chat — list with source), `POST /api/v1/tools`
+  (admin, 409 if the name exists), `PUT /api/v1/tools/{name}` (admin,
+  create-or-replace), `DELETE /api/v1/tools/{name}` (admin),
+  `POST /api/v1/tools/{name}/run` (chat, body `{ args: {...} }`, 409 when
+  disabled). Changes broadcast the `tools` SSE event to every connected user.
+- The script NEVER runs in the backend process. Each run spawns
+  `node --permission --input-type=module -` with the program on stdin, an
+  empty env and the result marker protocol; the timeout kills it with SIGKILL.
+  `allowFs` / `allowNet` (both default **false**) opt the tool into, respectively,
+  an empty throwaway directory (`cwd`, `HOME`, `TMPDIR` and the only
+  `--allow-fs-*` entries, removed after the run) and `--allow-net`. There is no
+  way for a tool to reach the host filesystem.
+- Agent surface (pi-autere): `autere_tools` (list, full source with a name),
+  `autere_save_tool`, `autere_delete_tool`, `autere_run_tool`. The backend
+  enforces the admin role — a non-admin agent gets 403 on save/delete.
 
 ## Conventions
 

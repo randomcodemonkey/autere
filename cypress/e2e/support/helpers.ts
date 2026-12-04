@@ -17,9 +17,15 @@ export function warmUpSession(): void {
   cy.get('.chat-input', { timeout: 30000 }).should('exist');
 }
 
+/** Open a header view through the hamburger dropdown (the only view menu). */
+export function openView(label: string): void {
+  cy.get('.view-menu-toggle', { timeout: 5000 }).click({ force: true });
+  cy.get('.view-menu-item', { timeout: 5000 }).contains(label).click();
+}
+
 /** Open the settings view via the header view menu. */
 export function openSettings(): void {
-  cy.get('.view-btn-settings').click();
+  openView('Settings');
   cy.get('.settings-card').should('be.visible');
 }
 
@@ -43,7 +49,7 @@ export function openModelsSection(): Cypress.Chainable<JQuery<HTMLElement>> {
 
 /** Open the sessions page via the header view menu. */
 export function openSessionsModal(): void {
-  cy.get('.view-btn-sessions', { timeout: 5000 }).click();
+  openView('Sessions');
   cy.get('.sessions-page', { timeout: 5000 }).should('be.visible');
 }
 

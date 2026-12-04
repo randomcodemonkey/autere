@@ -15,6 +15,31 @@ export interface Issue {
   acknowledged: boolean;
 }
 
+// ── Scripted tools (global library, admin-managed) ──
+
+export interface ToolParam {
+  name: string;
+  required: boolean;
+}
+
+export interface ToolScript {
+  name: string;
+  description: string;
+  script: string;
+  enabled: boolean;
+  timeoutMs: number;
+  /** May read/write its own empty sandbox directory */
+  allowFs: boolean;
+  /** May open network connections */
+  allowNet: boolean;
+  params: ToolParam[];
+  createdAt: number;
+  updatedAt: number;
+  updatedBy: string;
+  /** Set by PUT when the tool did not exist before */
+  created?: boolean;
+}
+
 export interface SessionState {
   model: { provider: string; id: string; name: string } | null;
   thinkingLevel: string;
@@ -185,6 +210,7 @@ export type SSEEventType =
   | 'sessions'
   | 'tasks'
   | 'issues'
+  | 'tools'
   | 'new_session_creating'
   | 'navigate'
   | 'error'
