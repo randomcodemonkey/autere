@@ -21,13 +21,15 @@ async function main() {
     // Documented user settings for the test user — the model dropdown reads
     // enabledModels from user settings (defaults would otherwise carry the
     // master pi settings' single possibly-unroutable model, skipping the
-    // model-selection switch test).
+    // model-selection switch test). Entries are "provider/model": the probed
+    // router ids are served by the 9router provider, and a bare id leaves the
+    // dropdown item with an empty provider, which set_model rejects.
     const models = getTestModels();
     if (models.length > 0) {
       await fetch(`http://localhost:${TEST_PORT}/api/v1/settings`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabledModels: models }),
+        body: JSON.stringify({ enabledModels: models.map((m) => (m.includes('/') ? m : `9router/${m}`)) }),
       });
     }
 
