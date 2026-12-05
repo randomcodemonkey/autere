@@ -172,6 +172,11 @@ src/backend/
                         # npx tsx src/backend/oidc.check.ts
   state.ts              # Global mutable state (extensions, sessions)
   sessions.ts           # Session file listing
+  session-retention.ts  # Auto-delete: sessions idle past the user's window
+                        # (Settings -> Sessions, default off) have their files
+                        # moved to the env's deleted-sessions dir by an hourly
+                        # sweep in routes.ts; running/viewed sessions are
+                        # skipped (check: session-retention.check.ts)
   personas.ts           # Persona library + per-session bindings (JSON files)
   skills.ts             # Per-user skill packages: <pi-env>/skills/<name>/ +
                         # prompt templates <pi-env>/prompts/<name>.md.

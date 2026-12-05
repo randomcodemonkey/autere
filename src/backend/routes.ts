@@ -44,6 +44,7 @@ import { getPiEnvDir, ensurePiEnv, resolveSandboxImage, validateSandboxImage } f
 import { findPersona, listPersonas, savePersonas, validatePersona, setActivePersona, getActivePersona, getGlobalPrompt, setGlobalPrompt, type Persona } from './personas.js';
 import { buildStreamHistoryFromMessages, readAllMessageEntries, readMessageEntries, readTailMessageEntries } from './stream-history.js';
 import { appendSessionInfo, findSessionFileBySessionId } from './sessions.js';
+import { archiveOldSessions } from './session-retention.js';
 import { emitAguiActivity, handleAguiRun } from './agui.js';
 import { corsAllowOrigin, corsHeaders, corsMethods } from './cors.js';
 
@@ -2496,7 +2497,7 @@ ${text.trim()}`).catch((err) => settle(err as Error));
         // policy apply live, and notification toggles are read by the backend
         // when needed. Skip restarting pi for these settings.
         const onlyLiveApplyKeys = Object.keys(settings).every(
-          (k) => k === 'sessionTabLimit' || k === 'reserveTokensPercent' || k === 'reserveTokensPercentByModel' || k === 'summaryPromptExtra' || k === 'summaryPromptGuardTokens' || k.startsWith('janitor') || k.startsWith('notify') || isDeepStrictEqual(prev[k], (settings as any)[k])
+          (k) => k === 'sessionTabLimit' || k.startsWith('autoDelete') || k === 'reserveTokensPercent' || k === 'reserveTokensPercentByModel' || k === 'summaryPromptExtra' || k === 'summaryPromptGuardTokens' || k.startsWith('janitor') || k.startsWith('notify') || isDeepStrictEqual(prev[k], (settings as any)[k])
         );
         if (onlyLiveApplyKeys) {
           sendJSON(c.res, { success: true });
@@ -3275,6 +3276,31 @@ ${text.trim()}`).catch((err) => settle(err as Error));
     }
     for (const u of lastSent.sessions.keys()) if (!users.includes(u)) lastSent.sessions.delete(u);
   }, 2000);
+
+  // ── Session retention sweep ──
+  // Archive sessions past each user's window (Settings -> Sessions). The
+  // setting is read on every sweep, so enabling/disabling needs no restart.
+  const sweepOldSessions = (): void => {
+    for (const { username } of listUsers()) {
+      try {
+        if (!getUserSetting(username, 'autoDeleteSessionsEnabled', false)) continue;
+        const days = Number(getUserSetting(username, 'autoDeleteSessionsDays', 30));
+        if (!Number.isFinite(days) || days <= 0) continue;
+        const skip = new Set<string>();
+        for (const f of viewedSessions(username)) if (f) skip.add(f);
+        for (const s of pm.allSessions()) if (s.user === username && s.sessionFile) skip.add(s.sessionFile);
+        const archived = archiveOldSessions(username, days, skip);
+        if (archived.length === 0) continue;
+        for (const id of archived) forgetSession(username, id);
+        log.sessions.info(`retention: archived ${archived.length} session(s) older than ${days}d for ${username}`);
+        broadcastToUser(username, { type: 'sessions', data: pm.listSessions(username, viewedSessions(username)) });
+      } catch (err) {
+        log.sessions.error(`retention sweep failed for ${username}:`, err);
+      }
+    }
+  };
+  sweepOldSessions();
+  setInterval(sweepOldSessions, 60 * 60 * 1000);
 
   // ── Heartbeat ──
   const heartbeatInterval = setInterval(() => {

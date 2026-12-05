@@ -1015,6 +1015,8 @@ function getUserSettingsDefaults(user: string): UserSettings {
   defaults.packages = getEnabledPackages(user);
   defaults.codemode = false;
   defaults.sessionTabLimit = DEFAULT_SESSION_TAB_LIMIT;
+  defaults.autoDeleteSessionsEnabled = false;
+  defaults.autoDeleteSessionsDays = 30;
   // MCP servers live in the user's own env mcp.json (never seeded); the
   // settings UI edits that file through the mcp CRUD routes — the value
   // here is only what the schema renderer reads on load.
@@ -1281,6 +1283,28 @@ export async function getUserSettingsSchema(user: string, imageModelOptions: { v
           ],
         },
         description: 'Force image input on, bypassing what the provider metadata reports (writes pi models.json modelOverrides.input). Use for models whose registry entry wrongly lacks image support — e.g. 9router combo ids, which currently resolve to a text-only metadata entry. Saving restarts the agent.',
+      },
+    ],
+  });
+
+  // Session retention — old sessions are archived to deleted-sessions
+  sections.push({
+    id: 'sessions',
+    label: 'Sessions',
+    fields: [
+      {
+        key: 'autoDeleteSessionsEnabled',
+        label: 'Auto-delete old sessions',
+        type: 'toggle',
+        description: 'Move sessions that have had no activity for the configured number of days into deleted-sessions (same archive as deleting one by hand; nothing is destroyed). Checked hourly; running and viewed sessions are never touched.',
+      },
+      {
+        key: 'autoDeleteSessionsDays',
+        label: 'Delete sessions older than (days)',
+        type: 'number',
+        min: 1,
+        max: 3650,
+        description: 'Inactivity window in days (1-3650) used when auto-delete is enabled.',
       },
     ],
   });
