@@ -97,6 +97,10 @@ export const Header: React.FC<HeaderProps> = ({
     ? (sessionName.length > 64 ? sessionName.slice(0, 62) + '…' : sessionName)
     : (sessionId || 'session');
   const dotClass = statusType === 'connected' ? 'green' : statusType === 'streaming' ? 'yellow' : statusType === 'disconnected' ? 'red' : 'gray';
+  // Per-view badges; the collapsed menu surfaces their total, so nothing that
+  // needs attention hides behind the hamburger.
+  const badges: Partial<Record<ViewId, number>> = { issues: issueBadge };
+  const menuBadge = Object.values(badges).reduce((sum, n) => sum + (n || 0), 0);
   // Keep the viewed session in the capped tab set. Legacy ids (spawn aliases)
   // resolve to the live session by id prefix, then by session name.
 
@@ -240,6 +244,11 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <span className="view-menu-hamburger">☰</span>
             <span className="view-menu-label">{mobileLabel(activeView)}</span>
+            {!menuOpen && menuBadge > 0 && (
+              <span className="view-badge view-menu-toggle-badge" aria-label={`${menuBadge} unacknowledged`}>
+                {menuBadge > 99 ? '99+' : menuBadge}
+              </span>
+            )}
           </button>
           {menuOpen && (
             <div className="view-menu-dropdown">
@@ -253,7 +262,9 @@ export const Header: React.FC<HeaderProps> = ({
                   }}
                 >
                   {mobileLabel(id)}
-                  {id === 'issues' && issueBadge > 0 && <span className="view-badge">{issueBadge > 99 ? '99+' : issueBadge}</span>}
+                  {(badges[id] ?? 0) > 0 && (
+                    <span className="view-badge">{badges[id]! > 99 ? '99+' : badges[id]}</span>
+                  )}
                 </button>
               ))}
             </div>

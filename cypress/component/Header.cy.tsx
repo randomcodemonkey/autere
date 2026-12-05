@@ -61,13 +61,16 @@ describe('Header', () => {
     });
   });
 
-  it('shows the unacknowledged issue count as a badge on the Issues view', () => {
+  it('shows the unacknowledged issue count on both the menu and the Issues item', () => {
     mountHeader({ issueBadge: 3 });
+    cy.get('.view-menu-toggle .view-badge').should('have.text', '3');
     cy.get('.view-menu-toggle').click({ force: true });
+    cy.get('.view-menu-toggle .view-badge').should('not.exist');
     cy.get('.view-menu-item').contains('Issues').find('.view-badge').should('have.text', '3');
     mountHeader({ issueBadge: 0 });
     cy.get('.view-badge').should('not.exist');
     mountHeader({ issueBadge: 120 });
+    cy.get('.view-menu-toggle .view-badge').should('have.text', '99+');
     cy.get('.view-menu-toggle').click({ force: true });
     cy.get('.view-menu-item').contains('Issues').find('.view-badge').should('have.text', '99+');
   });
