@@ -196,6 +196,11 @@ export default defineConfig({
           return existsSync(path);
         },
 
+        /** File contents, or null when missing (agent-turn verification) */
+        readTextFile(path: string): string | null {
+          try { return readFileSync(path, 'utf-8'); } catch { return null; }
+        },
+
         /** Remove the agent scratch dir */
         cleanScratchDir(): boolean {
           rmSync(scratchDir, { recursive: true, force: true });

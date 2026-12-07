@@ -202,13 +202,31 @@ describe('Edits feature', () => {
         `(2) use the write tool to create ${scratch}/e2e-agent-b.txt with exactly this content: beta ` +
         `(3) use the edit tool to replace alpha with gamma in ${scratch}/e2e-agent-a.txt. ` +
         `Do not use bash. Do not read the files back. Reply with just: done`;
+      const fileA = `${scratch}/e2e-agent-a.txt`;
+      const fileB = `${scratch}/e2e-agent-b.txt`;
+      // A provider hiccup can end the turn with prose and no tool call at all.
+      // The turn is only worth asserting on once both files carry the edits,
+      // so ask again (bounded) instead of racing the UI for 120s.
+      const askAgent = (attempt = 0): void => {
+        cy.visit(`/session/${sessionId}`);
+        cy.get('.status-badge', { timeout: 60000 }).should('not.have.class', 'status-streaming');
+        cy.get('.chat-input', { timeout: 15000 }).type(prompt);
+        cy.get('.chat-send-btn:not(.chat-steer-btn):not(.chat-followup-btn)').click({ force: true });
 
-      cy.visit(`/session/${sessionId}`);
-      cy.get('.status-badge', { timeout: 60000 }).should('not.have.class', 'status-streaming');
-      cy.get('.chat-input', { timeout: 15000 }).type(prompt);
-      cy.get('.chat-send-btn:not(.chat-steer-btn):not(.chat-followup-btn)').click({ force: true });
-
-      cy.get('.status-badge', { timeout: 240000 }).should('not.have.class', 'status-streaming');
+        cy.get('.status-badge', { timeout: 240000 }).should('not.have.class', 'status-streaming');
+        // The file monitor flushes the turn's last entries right after it ends.
+        cy.wait(1000);
+        cy.task<string | null>('readTextFile', fileA).then((a) =>
+          cy.task<string | null>('readTextFile', fileB).then((b) => {
+            if ((a || '').includes('gamma') && (b || '').includes('beta')) return;
+            if (attempt >= 2) {
+              throw new Error(`agent never wrote both files (a=${JSON.stringify(a)}, b=${JSON.stringify(b)})`);
+            }
+            askAgent(attempt + 1);
+          }),
+        );
+      };
+      askAgent();
 
       cy.visit(`/session/${sessionId}/edits`);
       cy.get('.edits-tabs').contains('Session Edits').click();
