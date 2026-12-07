@@ -20,6 +20,8 @@ interface StreamCardProps {
   /** Model ids for slash-command tab completion */
   modelNames?: string[];
   onCompact?: () => void;
+  /** Abort the running turn (the chat view owns no status card any more) */
+  onAbort?: () => void;
   onCommandError?: (message: string) => void;
   steerPending?: number;
   followUpPending?: number;
@@ -28,7 +30,6 @@ interface StreamCardProps {
   onModifyPending?: (text: string, newText: string, type: 'steer' | 'followUp') => Promise<boolean>;
   model?: { provider: string; id: string; name: string } | null;
   models?: AvailableModel[];
-  activeModelId?: string | null;
   onModelsFetched?: (models: AvailableModel[]) => void;
   /** Called after a successful send (for optimistic user-message display) */
   onSent?: (text: string, type: 'prompt' | 'steer' | 'followUp', sessionId?: string | null) => void;
@@ -54,7 +55,7 @@ const TRUNC_LEN: Record<string, number> = {
 /** Collapse edit diffs longer than this many diff rows */
 const EDIT_COLLAPSE_ROWS = 12;
 
-export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, compacting, onNewSession, onGoToView, onSetModel, onSetPersona, modelNames, onCompact, onCommandError, steerPending, followUpPending, steerQueue, followUpQueue, model, models, activeModelId, onModelsFetched, onSent, onCancelPending, onModifyPending, sessionId, sessionName }) => {
+export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, compacting, onNewSession, onGoToView, onSetModel, onSetPersona, modelNames, onCompact, onAbort, onCommandError, steerPending, followUpPending, steerQueue, followUpQueue, model, models, onModelsFetched, onSent, onCancelPending, onModifyPending, sessionId, sessionName }) => {
   const boxRef = useRef<HTMLDivElement>(null);
   const sessionLabel = (sessionName ?? '').trim();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -100,38 +101,29 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
   // Autoscroll: track if user is at bottom
   const isAtBottomRef = useRef(true);
   const programmaticScrollRef = useRef(false);
-  // Model dropdown on the chat model row
-  const [modelOpen, setModelOpen] = useState(false);
-  const modelWrapperRef = useRef<HTMLSpanElement>(null);
   // Alphabetical everywhere models are listed; the pi default (first enabled
   // model, flagged by the backend) is marked so a new session's model is obvious.
   const modelsList = useMemo(
     () => [...(models || [])].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id)),
     [models],
   );
+  const modelLabel = model ? model.name || model.id : '\u2014';
+  const modelValue = model ? `${model.provider}/${model.id}` : '';
   // A session model can carry a provider the catalog does not know (a session
-  // written by another env, a model saved before a provider rename); the
-  // highlight then falls back to matching the id alone.
-  const providerInCatalog = !!model?.provider && modelsList.some((m) => m.provider === model.provider);
-  // Group by provider when the catalog spans more than one: with a single
-  // provider the flat alphabetical list (and its per-row provider badge)
-  // stays exactly as before.
-  const modelGroups = useMemo(() => {
-    const groups = new Map<string, typeof modelsList>();
-    for (const m of modelsList) {
-      const list = groups.get(m.provider || '') || [];
-      list.push(m);
-      groups.set(m.provider || '', list);
-    }
-    return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b));
-  }, [modelsList]);
-  const openModelDropdown = useCallback(() => {
-    setModelOpen((v) => !v);
-    // Fetch while the list is empty — the backend serves the scoped catalog
-    // for idle sessions, but an earlier open may have raced a spawn. A lone
-    // 'unknown' placeholder also counts as missing: pi's availability
-    // refresh can leave only the current-model entry cached, and length===0
-    // guards would skip the fetch forever.
+  // written by another env, a model saved before a provider rename). A select
+  // with no matching option would silently show the first one, so the current
+  // model is always offered.
+  const modelChoices = useMemo(() => {
+    if (!model) return modelsList;
+    const known = modelsList.some((m) => m.provider === model.provider && m.id === model.id);
+    return known ? modelsList : [{ ...model, isDefault: false }, ...modelsList];
+  }, [modelsList, model]);
+
+  // Fetch while the list is empty — the backend serves the scoped catalog for
+  // idle sessions, but a mount may race a spawn. A lone 'unknown' placeholder
+  // also counts as missing: pi's availability refresh can leave only the
+  // current-model entry cached, and length===0 guards would skip it forever.
+  const loadModels = useCallback(() => {
     const onlyUnknown = modelsList.length === 1 && modelsList[0].id === 'unknown';
     if (modelsList.length === 0 || onlyUnknown) {
       apiJSON<any[]>(API.session.models)
@@ -139,32 +131,16 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
         .catch(() => {});
     }
   }, [modelsList, onModelsFetched]);
+  // Once on mount, so the list is populated before the field is first opened.
+  useEffect(() => { loadModels(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const selectModel = useCallback(async (provider: string, modelId: string) => {
-    setModelOpen(false);
     try {
       await apiSend(API.session.model, 'PUT', { provider, modelId, sessionId });
     } catch (err: any) {
       onCommandError?.(err.message || 'Failed to change model');
     }
   }, [onCommandError, sessionId]);
-
-  // Close the model dropdown on Escape or click outside
-  useEffect(() => {
-    if (!modelOpen) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setModelOpen(false); };
-    const onClick = (e: MouseEvent) => {
-      if (modelWrapperRef.current && !modelWrapperRef.current.contains(e.target as Node)) {
-        setModelOpen(false);
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    // 'mousedown' so selecting an item inside isn't beaten by outside-click
-    window.addEventListener('mousedown', onClick);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      window.removeEventListener('mousedown', onClick);
-    };
-  }, [modelOpen]);
 
   // Button appears whenever the user is scrolled up: "Scroll to bottom" by
   // default, switching to "New messages" when content arrives while away.
@@ -282,7 +258,7 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
       const boxRect = box.getBoundingClientRect();
       const kids = Array.from(box.children) as HTMLElement[];
       // Bottom-most child pinned at/above the box's (padded) top edge; at
-      // scrollTop≈0 no child crosses the edge (box padding), fall back to
+      // scrollTop ~0 no child crosses the edge (box padding), fall back to
       // the first child so full-top reading anchors too.
       let anchor: HTMLElement | null = null;
       for (const el of kids) {
@@ -333,71 +309,81 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
         </span>
         <div className="stream-filters">
           <button
-            className={`stream-toggle${filters.thinking ? ' active' : ''}`}
+            className={`btn btn-sm${filters.thinking ? '' : ' btn-ghost'}`}
             onClick={() => toggleFilter('thinking')}
           >
             thinking
           </button>
           <button
-            className={`stream-toggle${filters.toolResult ? ' active' : ''}`}
+            className={`btn btn-sm${filters.toolResult ? '' : ' btn-ghost'}`}
             onClick={() => toggleFilter('toolResult')}
           >
             tools
           </button>
           <button
-            className={`stream-toggle${filters.edit ? ' active' : ''}`}
+            className={`btn btn-sm${filters.edit ? '' : ' btn-ghost'}`}
             onClick={() => toggleFilter('edit')}
           >
             edits
           </button>
-          <button
-            className="stream-toggle stream-search-btn"
-            onClick={() => setSearchOpen(true)}
-            title="Search this session's history"
-          >
-            search
-          </button>
         </div>
+        {/* An action, not a filter: own variant so it never reads as a fourth
+            toggle, and the group ends the row. */}
+        <button
+          className="btn btn-sm btn-ghost btn-icon stream-search-btn"
+          onClick={() => setSearchOpen(true)}
+          aria-label="Search this session's history"
+          title="Search this session's history"
+        >
+          <i className="fa-solid fa-magnifying-glass" aria-hidden="true" />
+        </button>
       </div>
       <ChatSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} sessionId={sessionId} />
       <div className="chat-model-row">
         <span className="chat-model-label">model</span>
-        <span className="chat-model-wrapper" ref={modelWrapperRef}>
-          <button className="chat-model-name" onClick={openModelDropdown} title="Change model">
-            {model?.provider && <span className="chat-model-provider">{model.provider} - </span>}
-            {model?.name || model?.id || '—'}
-            <span className="chat-model-caret">▾</span>
+        {modelsList.length === 0 ? (
+          // Nothing to pick from: show the model as plain text, not a picker
+          // that opens an empty menu.
+          <button
+            type="button"
+            className="chat-model-name"
+            title="No scoped models configured - click to reload"
+            onClick={loadModels}
+          >
+            {modelLabel}
           </button>
-          {modelOpen && (
-            <div className="chat-model-dropdown">
-              {modelsList.length === 0 ? (
-                <div className="chat-model-empty">No scoped models configured</div>
-              ) : (
-                modelGroups.map(([provider, groupModels]) => (
-                  <React.Fragment key={provider || 'default'}>
-                    {modelGroups.length > 1 && provider && (
-                      <div className="chat-model-group">{provider}</div>
-                    )}
-                    {groupModels.map((m: AvailableModel) => (
-                      <div
-                        key={`${m.provider}/${m.id}`}
-                        className={`chat-model-item${m.id === (activeModelId ?? model?.id) && (!providerInCatalog || m.provider === model.provider) ? ' active' : ''}`}
-                        onClick={() => selectModel(m.provider, m.id)}
-                      >
-                        <span className="model-dot" />
-                        <span className="model-name">
-                          {m.name || m.id}
-                          {m.isDefault && <span className="model-default-badge"> (default)</span>}
-                        </span>
-                        {modelGroups.length === 1 && <span className="model-provider">{m.provider}</span>}
-                      </div>
-                    ))}
-                  </React.Fragment>
-                ))
-              )}
+        ) : (
+          <div className="dropdown chat-model-picker">
+            <button
+              type="button"
+              className="btn btn-sm dropdown-toggle chat-model-toggle"
+              data-dropdown-toggle
+              aria-expanded="false"
+              aria-haspopup="true"
+              aria-label="Model"
+              title="Change model"
+              onClick={loadModels}
+            >
+              <span className="truncate">{modelLabel}</span>
+            </button>
+            <div className="dropdown-menu dropdown-menu--left dropdown-menu--scroll chat-model-menu">
+              {modelChoices.map((m: AvailableModel) => {
+                const value = `${m.provider}/${m.id}`;
+                return (
+                  <button
+                    key={value}
+                    type="button"
+                    className={`dropdown-item chat-model-option${value === modelValue ? ' is-active' : ''}`}
+                    data-value={value}
+                    onClick={() => selectModel(m.provider, m.id)}
+                  >
+                    <span className="truncate">{`${m.name || m.id} - ${m.provider}${m.isDefault ? ' (default)' : ''}`}</span>
+                  </button>
+                );
+              })}
             </div>
-          )}
-        </span>
+          </div>
+        )}
         {(isStreaming || compacting) && (
           <span className={`chat-model-external${compacting ? ' chat-model-compacting' : ' chat-model-active'}`}>
             {compacting ? 'Compacting' : 'Active'}
@@ -442,11 +428,11 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
         </div>
         {showScrollButton && (
           <button className={`scroll-to-bottom${hasNewContent ? ' has-new' : ''}`} onClick={scrollToBottom}>
-            ↓ {hasNewContent ? 'New messages' : 'Scroll to bottom'}
+            <i className="fa-solid fa-arrow-down" aria-hidden="true" /> {hasNewContent ? 'New messages' : 'Scroll to bottom'}
           </button>
         )}
       </div>
-      <ChatInput onNewSession={onNewSession} onGoToView={onGoToView} onSetModel={onSetModel} onSetPersona={onSetPersona} modelNames={modelNames} onCompact={onCompact} onError={onCommandError} disabled={compacting} isStreaming={isStreaming} isActive={isStreaming || compacting} steerPending={steerPending} followUpPending={followUpPending} steerQueue={steerQueue} followUpQueue={followUpQueue} onCancelPending={onCancelPending} onModifyPending={onModifyPending} onSent={onSent} sessionId={sessionId} />
+      <ChatInput onNewSession={onNewSession} onGoToView={onGoToView} onSetModel={onSetModel} onSetPersona={onSetPersona} modelNames={modelNames} onCompact={onCompact} onAbort={onAbort} onError={onCommandError} disabled={compacting} isStreaming={isStreaming} isActive={isStreaming || compacting} steerPending={steerPending} followUpPending={followUpPending} steerQueue={steerQueue} followUpQueue={followUpQueue} onCancelPending={onCancelPending} onModifyPending={onModifyPending} onSent={onSent} sessionId={sessionId} />
     </div>
   );
 };

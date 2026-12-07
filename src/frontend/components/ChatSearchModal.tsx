@@ -127,15 +127,15 @@ export const ChatSearchModal: React.FC<ChatSearchModalProps> = ({ open, onClose,
   const stamp = (ts?: number) => (ts ? new Date(ts).toLocaleString() : '');
 
   return (
-    <Modal open={open} onClose={onClose} className="modal-chat-search">
+    <Modal open={open} onClose={onClose} className="modal-chat-search modal-lg">
       <div className="modal-header">
         <h3>Search session</h3>
-        <button className="modal-close" onClick={onClose} title="Close">✕</button>
+        <button className="modal-close" onClick={onClose} title="Close"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
       </div>
       <div className="modal-body chat-search-body">
         <input
           ref={inputRef}
-          className="settings-input chat-search-input"
+          className="input chat-search-input"
           type="search"
           placeholder="Find text in this session…"
           value={query}
@@ -145,7 +145,7 @@ export const ChatSearchModal: React.FC<ChatSearchModalProps> = ({ open, onClose,
           {KINDS.map((k) => (
             <button
               key={k.key}
-              className={`stream-toggle chat-search-kind${kinds[k.key] ? ' active' : ''}`}
+              className={`btn btn-sm chat-search-kind${kinds[k.key] ? ' active' : ' btn-ghost'}`}
               onClick={() => toggleKind(k.key)}
               title={`Include ${k.label} messages in results`}
             >
@@ -153,11 +153,11 @@ export const ChatSearchModal: React.FC<ChatSearchModalProps> = ({ open, onClose,
             </button>
           ))}
         </div>
-        <div className="settings-description chat-search-status" data-total={total}>{status}</div>
+        <div className="field-hint chat-search-status" data-total={total}>{status}</div>
         {truncated && (
-          <div className="settings-description">This session is very long — only the most recent part was searched.</div>
+          <div className="field-hint">This session is very long — only the most recent part was searched.</div>
         )}
-        {error && <div className="settings-description" style={{ color: 'var(--c-danger-strong)' }}>{error}</div>}
+        {error && <div className="field-hint" style={{ color: 'var(--c-danger-strong)' }}>{error}</div>}
         <div className="chat-search-results">
           {hits.map((hit, i) => {
             const open = !!expanded[i];
@@ -177,7 +177,7 @@ export const ChatSearchModal: React.FC<ChatSearchModalProps> = ({ open, onClose,
                   {highlight(open && hit.text ? hit.text : hit.snippet, query)}
                 </div>
                 {open && hit.truncated && (
-                  <div className="settings-description">Message cut at 20000 characters.</div>
+                  <div className="field-hint">Message cut at 20000 characters.</div>
                 )}
               </div>
             );

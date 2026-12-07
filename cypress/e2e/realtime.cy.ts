@@ -3,7 +3,7 @@
  * growth (2 model turns).
  */
 
-import { waitForBackend } from './support/helpers';
+import { waitForBackend, waitForIdle, openStatus, openView } from './support/helpers';
 
 describe('autere — realtime', () => {
   before(() => { waitForBackend(); });
@@ -15,8 +15,11 @@ describe('autere — realtime', () => {
 
       // The SSE stream must be open before the turn starts: agent_start's
       // status is the only 'streaming' broadcast, and a run that starts
-      // before the EventSource connects is never seen as streaming.
+      // before the EventSource connects is never seen as streaming. Also wait
+      // out any turn queued by the spec before this one - it would hide the
+      // transition we are about to assert.
       cy.get('.status-badge', { timeout: 30000 }).should('have.class', 'status-connected');
+      waitForIdle();
 
       // Send a message to trigger status change. The mock streams "essays"
       // over several seconds — an instant reply finishes before the badge
@@ -34,27 +37,30 @@ describe('autere — realtime', () => {
     it('updates message count after sending message', function() {
       this.timeout(120000);
 
-      // Get initial message count
-      cy.contains('Messages').parent().find('.stat-value-compact').then(($el) => {
-        const initialCount = parseInt($el.text()) || 0;
+      // The count lives on the status page; the turn is sent from chat, so the
+      // two views are read one after the other.
+      waitForIdle();
+      const messageCount = () => cy.get('.usage-grid .stat-label').contains('Messages').parent().find('.stat-value--compact');
+      openStatus();
+      messageCount().invoke('text').then((text) => {
+        const initialCount = parseInt(text) || 0;
 
-        // Send a message
+        openView('Chat');
         cy.get('.chat-input').type('Count test');
         cy.get('.chat-send-btn:not(.chat-steer-btn):not(.chat-followup-btn)').click({ force: true });
 
         // Wait for response
         cy.get('.stream-role-assistant', { timeout: 60000 }).should('exist');
 
-        // Message count should increase
-        cy.contains('Messages').parent().find('.stat-value-compact').should(($el) => {
-          const newCount = parseInt($el.text()) || 0;
-          expect(newCount).to.be.greaterThan(initialCount);
-        });
-
         // Wait for the turn to fully complete — the following test depends on
         // the agent being idle, and the assistant message existing only means
         // streaming STARTED.
         cy.get('.status-badge', { timeout: 90000 }).should('not.have.class', 'status-streaming');
+
+        openStatus();
+        messageCount().invoke('text').should((text) => {
+          expect(parseInt(text) || 0).to.be.greaterThan(initialCount);
+        });
       });
     });
   });

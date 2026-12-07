@@ -6,7 +6,27 @@ import { SettingsCard } from '../components/SettingsCard';
 import { ScheduledTasksCard } from '../components/ScheduledTasksCard';
 // Files/Edits view lazy-loads: the Monaco editor adds ~3MB to the bundle
 // and is only needed when the user opens this section.
-const EditsPage = lazy(() => import('../components/EditsPage').then((m) => ({ default: m.EditsPage })));
+//
+// A deploy replaces the hashed chunk while a client keeps running, so the
+// first open after an update would reject with a dead import URL (the SPA
+// fallback even answers it with HTML). Reload once to pick up the new
+// bundle; only a reload that does not help surfaces the error card.
+const CHUNK_RELOAD_KEY = 'autere:chunk-reload';
+type EditsModule = { default: React.ComponentType<any> };
+const EditsPage = lazy<React.ComponentType<any>>(() =>
+  import('../components/EditsPage')
+    .then((m): EditsModule => {
+      sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+      return { default: m.EditsPage };
+    })
+    .catch((err): Promise<EditsModule> => {
+      if (!sessionStorage.getItem(CHUNK_RELOAD_KEY)) {
+        sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+        window.location.reload();
+        return new Promise<EditsModule>(() => {});
+      }
+      throw err;
+    }));
 import { UsersCard } from '../components/UsersCard';
 import { UserCard } from '../components/UserCard';
 import { IssuesPage } from '../components/IssuesPage';
@@ -63,6 +83,11 @@ function resolveView(view: string | undefined, userRole: string | null): ViewId 
       return 'chat';
   }
 }
+
+// Views that are plain documents: the content sheet itself scrolls, so a card
+// can grow past the viewport (chat, the file panes and the table views scroll
+// inside themselves instead).
+const PAGE_SCROLL_VIEWS: ReadonlySet<string> = new Set(['issues', 'tools', 'users', 'user']);
 
 interface AppPageProps {
   authenticated: boolean;
@@ -344,6 +369,12 @@ export function AppPage({
     }
   }, [sessionState.sessionId, setSessionError, setSessionState]);
 
+  // The header's persona menu does the PUT itself; this only mirrors the reply
+  // into session state so the label follows the change.
+  const handlePersonaChange = useCallback((persona: { id: string; name: string } | null) => {
+    setSessionState((s) => ({ ...s, persona }));
+  }, [setSessionState]);
+
   const handleNewSession = useCallback((personaId?: string | null, sessionName?: string, workdirs?: string[], mountDockerSocket?: boolean, clearSessionId?: string, peers?: string[], model?: { provider: string; modelId: string }) => {
     // Relative (or ~) workdir paths are allowed: the backend resolves them
     // against the autere backend container's $HOME before spawning.
@@ -430,11 +461,13 @@ export function AppPage({
   if (creatingSession) {
     return (
       <div id="main-app" className={`authenticated view-${activeView}`}>
-        <div className="loading-new-session">
-          <>
-            <div className="loading-spinner" />
-            <div className="loading-text">Creating new session…</div>
-          </>
+        {/* aurora toast, pinned top-centre: the frame is empty while the
+            session is created, so the notice is the only thing on screen. */}
+        <div className="toast-stack toast-stack--top-center">
+          <div className="toast info" role="status" aria-live="polite">
+            <span className="spinner" />
+            <span className="toast-body">Creating new session…</span>
+          </div>
         </div>
       </div>
     );
@@ -442,6 +475,7 @@ export function AppPage({
 
   return (
     <div id="main-app" className={`authenticated view-${activeView}`}>
+      <div className="chrome chrome--pinned chrome--sidebar chrome--mobile-header">
       <Header
         sessionState={sessionState}
         statusType={statusType}
@@ -457,13 +491,20 @@ export function AppPage({
         sessionsLoaded={sessionsLoaded}
         onSessionsRefreshed={setAvailableSessions}
         onRunningSessionClick={handleSwitchSession}
+        onNewSession={() => { setNewFormRequested(true); handleSetView('sessions'); }}
         isActive={sessionState.isStreaming || sessionState.compacting}
         userRole={userRole}
         issueBadge={issues.filter((i) => !i.acknowledged).length}
+        persona={sessionState.persona}
+        onPersonaChange={handlePersonaChange}
       />
 
+      <main className="chrome-main">
+      <div className={`chrome-content${PAGE_SCROLL_VIEWS.has(activeView) ? ' chrome-content--scroll' : ''}`}>
       <div className="container">
-        <div className="cards-scroll">
+        <div className="chat-wrapper">
+          {activeView === 'status' && (
+            <div className="status-view">
           <StatusCard
             statusType={statusType}
             connected={sseConnected}
@@ -483,7 +524,6 @@ export function AppPage({
             onRestart={handleRestart}
             onRestartBackend={handleRestartBackend}
             onLogout={handleLogout}
-            persona={sessionState.persona}
             sessionActive={availableSessions.find((x) => x.id === (urlSessionId || sessionState.sessionId))?.active ?? true}
             onActivateSession={handleActivateSession}
             onCompact={handleCompact}
@@ -492,8 +532,8 @@ export function AppPage({
             onAbortCompaction={handleAbortCompaction}
             isStreaming={sessionState.isStreaming}
           />
-        </div>
-        <div className="chat-wrapper">
+            </div>
+          )}
           {activeView === 'sessions' && (
             <ErrorBoundary key="v-sessions" name="Sessions">
             <SessionView
@@ -516,7 +556,7 @@ export function AppPage({
           )}
           {activeView === 'chat' && (
             <ErrorBoundary key="v-chat" name="Chat">
-            <StreamCard messages={[...streamHistory, ...visiblePendingUser]} isStreaming={sessionState.isStreaming} compacting={sessionState.compacting} onNewSession={() => { setNewFormRequested(true); handleSetView('sessions'); }} onGoToView={(v) => handleSetView(v === 'files' ? 'edits' : v)} onSetModel={handleCommandSetModel} onSetPersona={handleCommandSetPersona} modelNames={models.map((m) => m.id)} onCompact={handleCompact} onCommandError={setSessionError} steerPending={sessionState.steerPending} followUpPending={sessionState.followUpPending} steerQueue={sessionState.steerQueue} followUpQueue={sessionState.followUpQueue} onModifyPending={handleModifyPending} model={sessionState.model} models={models} activeModelId={sessionState.model?.id || null} onModelsFetched={setModels} onSent={(text, _type, pendingSessionId) => setPendingUser((prev) => [...prev, { role: 'user', text, streaming: false, pending: true, pendingSessionId, timestamp: Date.now() }])} onCancelPending={handleCancelPending} sessionId={urlSessionId || sessionState.sessionId} sessionName={sessionState.sessionName} />
+            <StreamCard messages={[...streamHistory, ...visiblePendingUser]} isStreaming={sessionState.isStreaming} compacting={sessionState.compacting} onNewSession={() => { setNewFormRequested(true); handleSetView('sessions'); }} onGoToView={(v) => handleSetView(v === 'files' ? 'edits' : v)} onSetModel={handleCommandSetModel} onSetPersona={handleCommandSetPersona} modelNames={models.map((m) => m.id)} onCompact={handleCompact} onAbort={handleAbort} onCommandError={setSessionError} steerPending={sessionState.steerPending} followUpPending={sessionState.followUpPending} steerQueue={sessionState.steerQueue} followUpQueue={sessionState.followUpQueue} onModifyPending={handleModifyPending} model={sessionState.model} models={models} onModelsFetched={setModels} onSent={(text, _type, pendingSessionId) => setPendingUser((prev) => [...prev, { role: 'user', text, streaming: false, pending: true, pendingSessionId, timestamp: Date.now() }])} onCancelPending={handleCancelPending} sessionId={urlSessionId || sessionState.sessionId} sessionName={sessionState.sessionName} />
             </ErrorBoundary>
           )}
           {activeView === 'settings' && (
@@ -542,7 +582,7 @@ export function AppPage({
           {activeView === 'edits' && (
             <ErrorBoundary key="v-edits" name="Files">
               <div className="card edits-card">
-                <Suspense fallback={<div className="settings-description" style={{ padding: 12 }}>Loading files…</div>}>
+                <Suspense fallback={<div className="field-hint" style={{ padding: 12 }}>Loading files…</div>}>
                   <EditsPage sessionId={targetSessionRef.current} userRole={userRole} />
                 </Suspense>
               </div>
@@ -559,6 +599,9 @@ export function AppPage({
             </ErrorBoundary>
           )}
         </div>
+      </div>
+      </div>
+      </main>
       </div>
 
       {switchingSession && (
@@ -585,7 +628,7 @@ export function AppPage({
       <Modal open={!!sessionError} onClose={() => setSessionError(null)} className="modal-status">
         <div className="modal-header">
           <h3>Error</h3>
-          <button className="modal-close" onClick={() => setSessionError(null)}>✕</button>
+          <button className="modal-close" onClick={() => setSessionError(null)}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         </div>
         <div className="modal-body">
           <div style={{ color: 'var(--c-danger-strong)' }}>{sessionError}</div>

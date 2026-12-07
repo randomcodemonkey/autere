@@ -27,7 +27,7 @@ const DirEditor: React.FC<DirEditorProps> = ({ dirs, onChange }) => {
           <tr className="users-dir-row" key={i}>
             <td data-label="Path">
               <input
-                className="settings-input users-dir-path"
+                className="input users-dir-path"
                 type="text"
                 placeholder="/absolute/path"
                 value={d.path}
@@ -40,7 +40,7 @@ const DirEditor: React.FC<DirEditorProps> = ({ dirs, onChange }) => {
             </td>
             <td data-label="Access">
               <select
-                className="settings-input users-dir-access"
+                className="select users-dir-access"
                 value={d.access}
                 onChange={(e) => {
                   const next = dirs.slice();
@@ -55,11 +55,11 @@ const DirEditor: React.FC<DirEditorProps> = ({ dirs, onChange }) => {
             <td data-label="">
               <button
                 type="button"
-                className="btn btn-danger btn-row users-dir-remove"
+                className="btn btn-danger btn users-dir-remove"
                 title="Remove directory"
                 onClick={() => onChange(dirs.filter((_, j) => j !== i))}
               >
-                ✕
+                <i className="fa-solid fa-xmark" aria-hidden="true" />
               </button>
             </td>
           </tr>
@@ -67,7 +67,7 @@ const DirEditor: React.FC<DirEditorProps> = ({ dirs, onChange }) => {
       </DataTable>
       <button
         type="button"
-        className="btn btn-row users-dir-add"
+        className="btn btn users-dir-add"
         onClick={() => onChange([...dirs, { path: '', access: 'read' }])}
       >
         + Add directory
@@ -120,13 +120,13 @@ const UserForm: React.FC<UserFormProps> = ({ initial, selfUsername, onSave, onCl
     <Modal open={true} onClose={onClose} className="modal-users">
       <div className="modal-header">
         <h3>{isNew ? 'Add user' : `Edit ${initial!.username}`}</h3>
-        <button className="modal-close" onClick={onClose}>✕</button>
+        <button className="modal-close" onClick={onClose}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
       </div>
       <form className="modal-body users-form" onSubmit={submit}>
         <label className="users-field">
           <span>Username</span>
           <input
-            className="settings-input"
+            className="input"
             type="text"
             value={username}
             disabled={!isNew}
@@ -137,7 +137,7 @@ const UserForm: React.FC<UserFormProps> = ({ initial, selfUsername, onSave, onCl
         <label className="users-field">
           <span>{isNew ? 'Initial password' : 'New password (leave empty to keep current)'}</span>
           <input
-            className="settings-input"
+            className="input"
             type="password"
             value={password}
             autoComplete="new-password"
@@ -148,7 +148,7 @@ const UserForm: React.FC<UserFormProps> = ({ initial, selfUsername, onSave, onCl
         <label className="users-field">
           <span>Role</span>
           <select
-            className="settings-input"
+            className="select"
             value={role}
             disabled={!isNew && initial!.username === selfUsername}
             onChange={(e) => setRole(e.target.value as ManagedUser['role'])}
@@ -163,26 +163,26 @@ const UserForm: React.FC<UserFormProps> = ({ initial, selfUsername, onSave, onCl
           </label>
         )}
         {isNew && (
-          <div className="settings-description">The user must change their password at first login.</div>
+          <div className="field-hint">The user must change their password at first login.</div>
         )}
         <label className="users-field users-field-inline">
           <input type="checkbox" checked={mountDockerSocket} onChange={(e) => setMountDockerSocket(e.target.checked)} />
           <span>Allow sandboxed sessions to mount the host docker.sock</span>
         </label>
         {mountDockerSocket && (
-          <div className="settings-description users-sock-warning">
-            ⚠ Security risk: the docker socket grants root-equivalent host access (any container can mount the host filesystem). Grant only to users you fully trust.
+          <div className="field-hint users-sock-warning">
+            <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" /> Security risk: the docker socket grants root-equivalent host access (any container can mount the host filesystem). Grant only to users you fully trust.
           </div>
         )}
         <div className="users-field">
           <span>Workdirs</span>
-          <div className="settings-description">
+          <div className="field-hint">
             Absolute paths the user's agent may access; read/write includes write access. Per-directory.
           </div>
           <DirEditor dirs={dirs} onChange={setDirs} />
         </div>
         <div className={`login-error${error ? ' visible' : ''}`}>{error}</div>
-        <div className="btn-group">
+        <div className="btn-group btn-group--vertical">
           <button type="submit" className="btn btn-primary" disabled={saving}>
             {saving ? 'Saving…' : isNew ? 'Create user' : 'Save'}
           </button>
@@ -268,9 +268,9 @@ export const UsersCard: React.FC<{ username: string | null }> = ({ username }) =
                 {u.mountDockerSocket && <span className="users-flag" title="May mount the host docker.sock in sandboxes">DOCKER</span>}
               </td>
               <td data-label="Actions" className="data-table-actions">
-                <button className="btn btn-row" onClick={() => setEditing(u)}>Edit</button>
+                <button className="btn btn" onClick={() => setEditing(u)}>Edit</button>
                 <button
-                  className="btn btn-danger btn-row"
+                  className="btn btn-danger btn"
                   disabled={u.username === username}
                   title={u.username === username ? 'You cannot delete your own account' : 'Delete user'}
                   onClick={() => remove(u.username)}

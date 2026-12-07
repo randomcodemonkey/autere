@@ -155,8 +155,11 @@ WORKDIR /home/autere/dist
 # (chain: dist-backend/node_modules → ~/node_modules → …); the install below
 # lands in /home/autere/dist/node_modules, which is NOT in that chain. Link it,
 # or any runtime dependency (web-push) crashes the backend at startup.
+# Owned by autere: build-dev.sh refreshes this tree from the lock when a
+# dependency changes, and a root-owned tree makes that impossible.
 RUN npm ci --omit=dev --no-audit --no-fund \
     && ln -s /home/autere/dist/node_modules /home/autere/node_modules \
+    && chown -R autere:autere /home/autere/dist \
     && npm cache clean --force \
     && rm -rf /tmp/*
 

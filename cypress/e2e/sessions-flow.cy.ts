@@ -35,7 +35,7 @@ describe('autere — session flow', () => {
 
       // Session badge must show the NEW session's auto-name ("[ui] - <locale date+time>")
       // immediately — not the previous session's name/id.
-      cy.get('.session-badge-text').should('contain', '[ui] -');
+      cy.get('.chrome-tab-text').should('contain', '[ui] -');
     });
   });
 
@@ -70,7 +70,7 @@ describe('autere — session flow', () => {
         cy.visit(`/session/${sessionId.trim()}`);
 
         // The visited session is selected — it renders as the status badge-tab
-        cy.get('.session-badge.session-badge-tab', { timeout: 5000 }).should('exist');
+        cy.get('.session-tab-item.is-active', { timeout: 5000 }).should('exist');
       });
     });
 
@@ -98,7 +98,7 @@ describe('autere — session flow', () => {
 
       // Click abort (force: the turn may already have finished between the
       // streaming check and this click, hiding the button again)
-      cy.contains('Abort Operation', { timeout: 3000 }).click({ force: true });
+      cy.contains('.chat-action-buttons .chat-abort-btn', 'Abort', { timeout: 3000 }).click({ force: true });
 
       // Agent must end up idle, whether aborted or already finished
       cy.get('.status-badge', { timeout: 10000 }).should('have.class', 'status-connected');
@@ -161,8 +161,8 @@ describe('autere — session flow', () => {
       openView('Chat');
       cy.get('.sessions-page').should('not.exist');
 
-      // Abort the turn from the status card
-      cy.contains('Abort Operation', { timeout: 5000 }).click({ force: true });
+      // Abort the turn from the chat action row
+      cy.contains('.chat-action-buttons .chat-abort-btn', 'Abort', { timeout: 5000 }).click({ force: true });
 
       // Agent should leave the Working state
       cy.get('.status-badge', { timeout: 30000 }).should('not.contain', 'Working');

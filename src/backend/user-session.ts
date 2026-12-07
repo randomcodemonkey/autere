@@ -2064,7 +2064,17 @@ export class UserSession {
       return false;
     }
     await this.applySetModel(provider, modelId);
+    this.announceModelChange(provider, modelId);
     return true;
+  }
+
+  /** Chat line for a model change that took effect. The name comes from pi's
+   *  reply first: the catalog may not be loaded yet (idle respawn), and the
+   *  deferred path applies after the turn settles, outside setSessionModel. */
+  private announceModelChange(provider: string, modelId: string): void {
+    const applied = this.state.sessionState.model;
+    if (applied?.provider !== provider || applied?.id !== modelId) return;
+    this.pushSystemNotice(`Model changed to ${applied.name || modelId}.`);
   }
 
   private async applySetModel(provider: string, modelId: string): Promise<void> {
@@ -2085,6 +2095,7 @@ export class UserSession {
     this.pendingModel = null;
     try {
       await this.applySetModel(pending.provider, pending.modelId);
+      this.announceModelChange(pending.provider, pending.modelId);
     } catch (err: any) {
       log.userSession.forSession(this.state.sessionState.sessionId).error(`Deferred set_model failed: ${err?.message || err}`);
       this.pushSystemNotice(`Deferred model change to ${pending.modelId} failed: ${err?.message || err}`);

@@ -61,20 +61,20 @@ describe('SettingsCard focus retention', () => {
 
   it('does not remount field inputs across a re-render', () => {
     cy.mount(<MemoryRouter><Harness /></MemoryRouter>);
-    cy.get('.settings-input').first().should('exist').click();
+    cy.get('.input').first().should('exist').click();
     cy.focused().type('hello');
-    cy.get('.settings-input').first().should('have.value', 'hello');
+    cy.get('.input').first().should('have.value', 'hello');
     // Mark the DOM node, re-render, and require the SAME node to still be
     // there. Old code remounted FieldShell (defined inside the component) on
     // every re-render — fresh node, focus gone.
-    cy.get('.settings-input').first().then(($el) => {
+    cy.get('.input').first().then(($el) => {
       ($el[0] as any).__marker = 1;
     });
     cy.get('button').contains('rerender').click();
-    cy.get('.settings-input').first().should(($el) => {
+    cy.get('.input').first().should(($el) => {
       expect(($el[0] as any).__marker, 'input DOM node survived the re-render').to.eq(1);
     });
-    cy.get('.settings-input').first().should('have.value', 'hello');
+    cy.get('.input').first().should('have.value', 'hello');
   });
 
   it('keeps list item focus while typing', () => {
@@ -87,26 +87,26 @@ describe('SettingsCard focus retention', () => {
 
   it('shows the save button only while dirty, hides it after save', () => {
     cy.mount(<MemoryRouter><Harness /></MemoryRouter>);
-    cy.get('.settings-input').first().should('exist');
+    cy.get('.input').first().should('exist');
     // Clean: no save button anywhere.
-    cy.get('.settings-save-btn').should('not.exist');
+    cy.get('.page-split-side .btn-primary').should('not.exist');
     // Any change: fixed save action appears.
-    cy.get('.settings-input').first().click().type('hello');
-    cy.get('.settings-save-btn').should('exist');
+    cy.get('.input').first().click().type('hello');
+    cy.get('.page-split-side .btn-primary').should('exist');
     // Saving clears the dirty state — button disappears again.
     cy.intercept('PUT', '**/api/v1/settings', { success: true }).as('save');
-    cy.get('.settings-save-btn').click();
+    cy.get('.page-split-side .btn-primary').click();
     cy.wait('@save');
-    cy.get('.settings-save-btn').should('not.exist');
-    cy.get('.settings-saved').should('contain', 'Restarting');
+    cy.get('.page-split-side .btn-primary').should('not.exist');
+    cy.get('.alert.success').should('contain', 'Restarting');
   });
 
   it('tells the user when the restart is deferred to turn end', () => {
     cy.mount(<MemoryRouter><Harness /></MemoryRouter>);
-    cy.get('.settings-input').first().should('exist').click().type('hello');
+    cy.get('.input').first().should('exist').click().type('hello');
     cy.intercept('PUT', '**/api/v1/settings', { success: true, deferred: true }).as('save');
-    cy.get('.settings-save-btn').click();
+    cy.get('.page-split-side .btn-primary').click();
     cy.wait('@save');
-    cy.get('.settings-saved').should('contain', 'restarts when the current turn ends');
+    cy.get('.alert.success').should('contain', 'restarts when the current turn ends');
   });
 });

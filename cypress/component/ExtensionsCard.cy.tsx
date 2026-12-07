@@ -12,7 +12,7 @@ const ext = (over: Partial<ExtensionInfo>): ExtensionInfo => ({
 describe('ExtensionsCard', () => {
   it('shows empty state when no extensions', () => {
     cy.mount(<ExtensionsCard extensions={[]} />);
-    cy.get('.ext-empty').should('contain', 'No extensions loaded');
+    cy.get('.empty').should('contain', 'No extensions loaded');
   });
 
   it('renders extensions with status dots', () => {
@@ -36,9 +36,9 @@ describe('ExtensionsCard', () => {
       },
     ];
     cy.mount(<ExtensionsCard extensions={extensions} />);
-    cy.get('.ext-item').should('have.length', 2);
-    cy.get('.ext-name').eq(0).should('contain', 'WhatsApp');
-    cy.get('.ext-name').eq(1).should('contain', '9Router');
+    cy.get('.list-item').should('have.length', 2);
+    cy.get('.list-item-title').eq(0).should('contain', 'WhatsApp');
+    cy.get('.list-item-title').eq(1).should('contain', '9Router');
     cy.get('.dot-green').should('exist');
   });
 
@@ -75,11 +75,12 @@ describe('ExtensionsCard', () => {
     cy.get('.badge.success').should('exist');
   });
 
-  it('toggles collapse state', () => {
-    cy.mount(<ExtensionsCard extensions={[]} />);
-    cy.get('.card').should('not.have.class', 'collapsed');
+  it('has no collapse toggle: the list is always rendered', () => {
+    cy.mount(<ExtensionsCard extensions={[ext({ status: 'ok', statusText: 'Available' })]} />);
+    cy.get('.card-caret').should('not.exist');
     cy.get('.card-header').click();
-    cy.get('.card').should('have.class', 'collapsed');
+    cy.get('.card').should('not.have.class', 'collapsed');
+    cy.get('.list-item').should('be.visible');
   });
 
   it('refetches /api/v1/extensions on mount and when the detail modal opens, without polling', () => {
@@ -89,7 +90,7 @@ describe('ExtensionsCard', () => {
     cy.mount(<ExtensionsCard extensions={[ext({ status: 'neutral', statusText: '' })]} />);
     cy.tick(7000);
     cy.wrap(stub).its('callCount').should('eq', 1); // mount only — no interval
-    cy.get('.ext-header').click();
+    cy.get('.list-item').first().click();
     cy.wrap(stub).its('callCount').should('eq', 2); // opening the modal refetches
     cy.tick(9000);
     cy.wrap(stub).its('callCount').should('eq', 2); // still no poll
@@ -111,9 +112,9 @@ describe('ExtensionsCard', () => {
     cy.stub(window, 'fetch').resolves({ json: () => Promise.resolve({ success: true, data: api }) } as any);
     cy.mount(<ExtensionsCard extensions={props} />);
     cy.get('.badge').should('contain', 'Active');
-    cy.get('.ext-header').click();
-    cy.get('.ext-section').eq(0).should('contain', '42').should('contain', '1280');
-    cy.get('.ext-section').eq(1).should('contain', 'Tool results stubbed').should('contain', '7');
+    cy.get('.list-item').first().click();
+    cy.get('.form-section').eq(0).should('contain', '42').should('contain', '1280');
+    cy.get('.form-section').eq(1).should('contain', 'Tool results stubbed').should('contain', '7');
   });
 
   it('shows janitor cache + cleanup stats in the detail modal', () => {
@@ -143,11 +144,11 @@ describe('ExtensionsCard', () => {
       ],
     }];
     cy.mount(<ExtensionsCard extensions={extensions} />);
-    cy.get('.ext-header').click();
+    cy.get('.list-item').first().click();
     cy.get('.modal-header h3').should('contain', 'Janitor');
-    cy.get('.ext-section-header').eq(0).should('contain', 'Cache observations');
-    cy.get('.ext-section-header').eq(1).should('contain', 'Cleanups');
-    cy.get('.ext-section').eq(0).should('contain', '42').should('contain', '1280');
-    cy.get('.ext-section').eq(1).should('contain', 'Tool results stubbed').should('contain', 'Fix janitor sorting').should('not.contain', '1758350');
+    cy.get('.form-section-title').eq(0).should('contain', 'Cache observations');
+    cy.get('.form-section-title').eq(1).should('contain', 'Cleanups');
+    cy.get('.form-section').eq(0).should('contain', '42').should('contain', '1280');
+    cy.get('.form-section').eq(1).should('contain', 'Tool results stubbed').should('contain', 'Fix janitor sorting').should('not.contain', '1758350');
   });
 });

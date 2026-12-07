@@ -1,8 +1,9 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { url } from '../base-path';
 import { API } from '../../shared/api-paths';
+import { PersonaMenu } from './Personas';
+import { SESSION_TAB_LIMIT_DEFAULT, SESSION_TAB_LIMIT_MAX, SESSION_TAB_LIMIT_MIN } from '../../shared/settings';
 import type { SessionInfo } from '../types';
-import { PinIcon } from './PinIcon';
 import { apiJSON, apiSend } from '../api';
 
 export type ViewId = 'status' | 'sessions' | 'chat' | 'settings' | 'tasks' | 'issues' | 'tools' | 'edits' | 'users' | 'user';
@@ -20,15 +21,8 @@ const VIEW_LABELS: Record<ViewId, string> = {
   users: 'Users',
 };
 
-// Mobile (hamburger) menu labels — overrides for views whose desktop
-// title doesn't fit the mobile top-bar context
-const MOBILE_VIEW_LABELS: Partial<Record<ViewId, string>> = {
-  status: 'Agent/System',
-};
-const mobileLabel = (id: ViewId) => MOBILE_VIEW_LABELS[id] ?? VIEW_LABELS[id];
-
 interface HeaderProps {
-  /** compacting flag of the viewed session (drives selected-tab underline) */
+  /** compacting flag of the viewed session */
   sessionState?: { compacting?: boolean };
   statusType: string;
   statusText: string;
@@ -36,8 +30,7 @@ interface HeaderProps {
   sessionName: string | null;
   activeView: ViewId;
   onViewChange: (view: ViewId) => void;
-  /** Sessions ordered by recent activity; the selected one renders as the
-   *  session badge/status button in place */
+  /** Sessions ordered by recent activity; the selected one is the first tab */
   runningSessions?: SessionInfo[];
   /** Tab cap (1-20, default 8); pinned sessions remain visible beyond it. */
   sessionTabLimit?: number;
@@ -45,20 +38,26 @@ interface HeaderProps {
   onTogglePinnedSession?: (session: SessionInfo) => void;
   /** Receive a fresh sessions list (e.g. after deleting a tab's session) */
   onSessionsRefreshed?: (sessions: SessionInfo[]) => void;
-  /** false until the first sessions list arrives — shows a loading
-   *  placeholder instead of an empty tabs row */
+  /** false until the first sessions list arrives */
   sessionsLoaded?: boolean;
   onRunningSessionClick?: (sessionId: string) => void;
+  /** Opens the new-session form (Sessions view, 'new' tab) */
+  onNewSession?: () => void;
   isActive?: boolean;
   /** Admin-only views (e.g. Users) are only rendered for this role */
   userRole?: string | null;
   /** Unacknowledged issues shown as a badge on the Issues view */
   issueBadge?: number;
+  /** Persona bound to the active session (header menu) */
+  persona?: { id: string; name: string } | null;
+  onPersonaChange?: (persona: { id: string; name: string } | null) => void;
 }
 
+const shortName = (name: string) => (name.length > 64 ? name.slice(0, 62) + '…' : name);
+
 export const Header: React.FC<HeaderProps> = ({
-  sessionState,
   statusType,
+  statusText,
   sessionId,
   sessionName,
   activeView,
@@ -70,51 +69,28 @@ export const Header: React.FC<HeaderProps> = ({
   onSessionsRefreshed,
   sessionsLoaded = true,
   onRunningSessionClick,
+  onNewSession,
   userRole,
   issueBadge = 0,
+  persona,
+  onPersonaChange,
 }) => {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [sessionsMenuOpen, setSessionsMenuOpen] = useState(false);
-  // Close any open dropdown when tapping/clicking outside the header
-  const headerRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!menuOpen && !sessionsMenuOpen) return;
-    const onOutside = (e: MouseEvent | TouchEvent) => {
-      if (headerRef.current && !headerRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-        setSessionsMenuOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', onOutside, true);
-    document.addEventListener('touchstart', onOutside, true);
-    return () => {
-      document.removeEventListener('mousedown', onOutside, true);
-      document.removeEventListener('touchstart', onOutside, true);
-    };
-  }, [menuOpen, sessionsMenuOpen]);
   // Full UUID for unnamed sessions — CSS (ellipsis) does the truncation
   const displayName = sessionName
-    ? (sessionName.length > 64 ? sessionName.slice(0, 62) + '…' : sessionName)
+    ? shortName(sessionName)
     : (sessionId || 'session');
   const dotClass = statusType === 'connected' ? 'green' : statusType === 'streaming' ? 'yellow' : statusType === 'disconnected' ? 'red' : 'gray';
   // Per-view badges; the collapsed menu surfaces their total, so nothing that
-  // needs attention hides behind the hamburger.
+  // needs attention hides behind the dropdown.
   const badges: Partial<Record<ViewId, number>> = { issues: issueBadge };
   const menuBadge = Object.values(badges).reduce((sum, n) => sum + (n || 0), 0);
-  // Keep the viewed session in the capped tab set. Legacy ids (spawn aliases)
-  // resolve to the live session by id prefix, then by session name.
 
   const availableTabs = useMemo(() => runningSessions ?? [], [runningSessions]);
 
-
   // Keep running sessions ahead of idle history when choosing the capped set,
   // then display that set by most recent activity. The selected session is
-  // guaranteed a slot and renders as the session badge; other slots are tabs.
-  // Selected session: exact id, then legacy-alias prefix (id drift on resume),
-  // then name equality (reheaded sessions lose the id link). If unmatched, use
-  // the header's own name for the selected slot.
-  // Memoized: the effect below depends on it and tabs, so the deps must
-  // not change identity every render (react-hooks/exhaustive-deps).
+  // guaranteed a slot. Selected session: exact id, then legacy-alias prefix
+  // (id drift on resume), then name equality (reheaded sessions lose the link).
   const selectedEntry = useMemo(() => (sessionId
     ? availableTabs.find((s) => s.id === sessionId)
       ?? availableTabs.find((s) => sessionId.startsWith(s.id))
@@ -122,7 +98,9 @@ export const Header: React.FC<HeaderProps> = ({
     : undefined)
     ?? { sessionFile: '', cwd: null, createdAt: 0, lastActivity: 0, parentSession: null, id: sessionId ?? '', sessionName: sessionName ?? null, active: false }, [availableTabs, sessionId, sessionName]);
   const pinnedSet = useMemo(() => new Set(pinnedSessionFiles ?? []), [pinnedSessionFiles]);
-  const tabCap = Number.isFinite(sessionTabLimit) ? Math.max(1, Math.min(20, Math.floor(sessionTabLimit))) : 8;
+  const tabCap = Number.isFinite(sessionTabLimit)
+    ? Math.max(SESSION_TAB_LIMIT_MIN, Math.min(SESSION_TAB_LIMIT_MAX, Math.floor(sessionTabLimit)))
+    : SESSION_TAB_LIMIT_DEFAULT;
   const tabs = useMemo(() => {
     if (availableTabs.length === 0) return [];
     const pinned = availableTabs.filter((s) => pinnedSet.has(s.sessionFile)).sort((a, b) =>
@@ -132,23 +110,23 @@ export const Header: React.FC<HeaderProps> = ({
     const remaining = Math.max(0, tabCap - pinned.length);
     const recent = [...running.slice(0, remaining), ...idle.slice(0, Math.max(0, remaining - running.length))];
     const isSelected = (s: SessionInfo) => s === selectedEntry || s.id === sessionId || !!sessionId?.startsWith(s.id);
-    if (!pinned.some(isSelected) && !recent.some(isSelected)) {
+    if (sessionId && !pinned.some(isSelected) && !recent.some(isSelected)) {
       if (recent.length >= remaining && recent.length > 0) recent[recent.length - 1] = selectedEntry;
       else recent.push(selectedEntry);
     }
     recent.sort((a, b) => b.lastActivity - a.lastActivity || (a.sessionName || a.id).localeCompare(b.sessionName || b.id));
     return [...pinned, ...recent];
   }, [availableTabs, selectedEntry, sessionId, tabCap, pinnedSet]);
+
   // Ctrl+Shift + digit (1..9) jumps to that session tab; digits beyond the
-  // rendered tabs do nothing. (Alt/opt is
-  // reserved for typing special characters on many layouts.)
+  // rendered tabs do nothing. (Alt/opt is reserved for typing special
+  // characters on many layouts.)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.ctrlKey || !e.shiftKey || e.altKey || e.metaKey) return;
       const m = /^Digit([1-9])$/.exec(e.code);
       if (!m) return;
-      const n = Number(m[1]);
-      const target = tabs[n - 1];
+      const target = tabs[Number(m[1]) - 1];
       if (!target?.id) return;
       e.preventDefault();
       if (target === selectedEntry || target.id === sessionId) onViewChange('chat');
@@ -157,142 +135,183 @@ export const Header: React.FC<HeaderProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [tabs, selectedEntry, sessionId, onViewChange, onRunningSessionClick]);
+
   const tabLabel = (s: SessionInfo) =>
-    s.sessionName
-      ? (s.sessionName.length > 64 ? s.sessionName.slice(0, 62) + '…' : s.sessionName)
-      : (s.id || displayName);
-  const renderPinToggle = (session: SessionInfo, className: string) => {
+    s.sessionName ? shortName(s.sessionName) : (s.id || displayName);
+  const tabDot = (s: SessionInfo, selected: boolean) => {
+    if (statusType === 'disconnected') return 'red';
+    if (selected) return dotClass;
+    if (s.compacting) return 'blue';
+    if (!s.active) return 'gray';
+    return s.streaming ? 'yellow' : 'amber';
+  };
+
+  const renderPinToggle = (session: SessionInfo) => {
     if (!onTogglePinnedSession || !session.sessionFile) return null;
     const pinned = pinnedSet.has(session.sessionFile);
     const name = session.sessionName || session.id;
     return (
       <button
         type="button"
-        className={`${className}${pinned ? ' pinned' : ''}`}
+        className={`session-tab-pin${pinned ? ' pinned' : ''}`}
         aria-label={`${pinned ? 'Unpin' : 'Pin'} session ${name}`}
         aria-pressed={pinned}
         onClick={(e) => { e.stopPropagation(); onTogglePinnedSession(session); }}
       >
-        <PinIcon />{className === 'session-menu-pin' && <span>{pinned ? 'Unpin' : 'Pin'}</span>}
+        <i className="fa-solid fa-thumbtack session-tab-pin-icon" aria-hidden="true" />
       </button>
     );
   };
 
   // Users management is admin-only
-  const viewIds: ViewId[] = ['status', 'sessions', 'chat', 'edits', 'settings', 'tasks', 'issues', 'tools', 'user'];
+  // Status opens from the status badge and Sessions from the context bar, so
+  // neither needs a slot in this menu. Alphabetical by label.
+  const viewIds: ViewId[] = ['chat', 'edits', 'issues', 'settings', 'tasks', 'tools', 'user'];
   if (userRole === 'admin') viewIds.push('users');
+  viewIds.sort((a, b) => VIEW_LABELS[a].localeCompare(VIEW_LABELS[b]));
 
   return (
-    <div ref={headerRef} className={`header${statusType === 'disconnected' ? ' header-disconnected' : ''}`}>
-      <h1><img className="logo-icon" src={url('/logo.svg')} alt="autere" /> autere</h1>
-      <div className="session-tabs">
-        {!sessionsLoaded && <span className="session-tabs-loading">Loading sessions…</span>}
-        {tabs.map((s, ti) => {
-          const label = tabLabel(s);
-          const fullName = s.sessionName || s.id;
-          const selected = s === selectedEntry;
-          return (
-            <div key={s.sessionFile || s.id} className={`session-tab-item${selected ? ' selected' : ''}${pinnedSet.has(s.sessionFile) ? ' pinned' : ''}`} data-tooltip={fullName}>
-              {selected ? (
-                <span
-                  className={`session-badge status-badge status-${statusType} session-badge-tab${statusType === 'disconnected' ? ' tab-offline' : ' tab-' + (sessionState?.compacting ? 'compacting' : statusType === 'streaming' ? 'working' : 'idle')}`}
-                  aria-label={fullName}
-                  onClick={() => { onViewChange('chat'); if (window.innerWidth <= 768) { setMenuOpen(false); setSessionsMenuOpen((o) => !o); } }}
-                >
-                  <span className={`connection-dot dot-${dotClass}`} />
-                  <span className="session-badge-text">{label}</span>
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className={`session-tab ${statusType === 'disconnected' ? 'offline' : s.compacting ? 'compacting' : s.active ? (s.streaming ? 'working' : 'running') : 'idle'}`}
-                  aria-label={`${fullName}${ti < 9 ? ` (Ctrl+Shift+${ti + 1})` : ''}`}
-                  onClick={() => onRunningSessionClick?.(s.id)}
-                >
-                  <span className="session-badge-text">{label}</span>
-                </button>
-              )}
-              {renderPinToggle(s, 'session-tab-pin')}
-              {!selected && !s.streaming && !s.compacting && (
-                <button
-                  type="button"
-                  className="session-tab-close"
-                  aria-label={`Delete session ${s.sessionName || s.id}`}
-                  onClick={async () => {
-                    if (!window.confirm(`Delete session "${label}"? It will be moved to deleted-sessions.`)) return;
-                    try {
-                      await apiSend(API.sessions.item(s.id), 'DELETE');
-                      onSessionsRefreshed?.(await apiJSON(API.sessions.list));
-                    } catch {}
-                  }}
-                >
-                  <svg className="session-tab-close-icon" viewBox="0 0 320 512" aria-hidden="true"><path fill="currentColor" d="M310.6 150.6c-12.5-12.5-32.8-12.5-45.3 0L160 255.9 54.6 150.6c-12.5-12.5-32.8-12.5-45.3 0s-12.5 32.8 0 45.3L114.7 301.3 9.4 406.6c-12.5 12.5-12.5 32.8 0 45.3s32.8 12.5 45.3 0L160 346.7l105.4 105.3c12.5 12.5 32.8 12.5 45.3 0s12.5-32.8 0-45.3L205.3 301.3l105.3-105.4c12.5-12.5 12.5-32.8 0-45.3z"/></svg>
-                </button>
-              )}
-            </div>
-          );
-        })}
-      </div>
-      <div className="header-menu">
-        {/* Always the hamburger dropdown — the menu no longer fits inline */}
-        <div className="view-menu-mobile">
-          <button
-            className="view-menu-toggle"
-            aria-label="Switch view"
-            aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((o) => { if (!o) setSessionsMenuOpen(false); return !o; })}
-          >
-            <span className="view-menu-hamburger">☰</span>
-            <span className="view-menu-label">{mobileLabel(activeView)}</span>
-            {!menuOpen && menuBadge > 0 && (
-              <span className="view-badge view-menu-toggle-badge" aria-label={`${menuBadge} unacknowledged`}>
-                {menuBadge > 99 ? '99+' : menuBadge}
-              </span>
-            )}
+    <>
+      <div className="chrome-top">
+        <header className="chrome-header">
+          {/* Mobile: the header stays in the bar, so the menu toggle lives here
+              and the bar title takes the room the actions leave over. */}
+          <button className="chrome-menu-btn" data-chrome-toggle aria-label="Open menu" aria-expanded="false">
+            <i className="fa-solid fa-bars" aria-hidden="true" />
           </button>
-          {menuOpen && (
-            <div className="view-menu-dropdown">
-              {viewIds.map((id) => (
-                <button
-                  key={id}
-                  className={`view-menu-item${activeView === id ? ' active' : ''}`}
-                  onClick={() => {
-                    setMenuOpen(false);
-                    if (id !== activeView) onViewChange(id);
-                  }}
-                >
-                  {mobileLabel(id)}
-                  {(badges[id] ?? 0) > 0 && (
-                    <span className="view-badge">{badges[id]! > 99 ? '99+' : badges[id]}</span>
-                  )}
-                </button>
-              ))}
+          <a className="chrome-brand" href={url('/')}>
+            <img className="chrome-logo" src={url('/logo.svg')} alt="" />
+            <span className="chrome-brand-text">autere</span>
+          </a>
+          <span className="chrome-bar-title">{displayName}</span>
+          <div className="chrome-actions">
+            <button
+              type="button"
+              className={`status-badge status-badge--action status-${statusType}`}
+              onClick={() => { if (activeView !== 'status') onViewChange('status'); }}
+              aria-current={activeView === 'status' ? 'page' : undefined}
+              title="Open the status page"
+            >
+              <span className={`connection-dot dot-${dotClass}`} />
+              {statusText}
+            </button>
+            <div className="dropdown">
+              <button
+                className="chrome-action dropdown-toggle view-menu-toggle"
+                aria-label="Change view"
+                data-dropdown-toggle
+                aria-expanded="false"
+              >
+                <span className="view-menu-label">{VIEW_LABELS[activeView]}</span>
+                <i className="fa-solid fa-chevron-down view-menu-icon" aria-hidden="true" />
+                {menuBadge > 0 && (
+                  <span className="badge danger view-badge" aria-label={`${menuBadge} unacknowledged`}>
+                    {menuBadge > 99 ? '99+' : menuBadge}
+                  </span>
+                )}
+              </button>
+              <div className="dropdown-menu view-menu-dropdown">
+                {viewIds.map((id) => (
+                  <button
+                    key={id}
+                    className={`dropdown-item view-menu-item${activeView === id ? ' is-active active' : ''}`}
+                    aria-current={activeView === id ? 'page' : undefined}
+                    onClick={(e) => {
+                      // aurora closes the dropdown on outside clicks only, so a
+                      // chosen view closes it itself.
+                      e.currentTarget.closest('.dropdown')?.classList.remove('is-open');
+                      if (id !== activeView) onViewChange(id);
+                    }}
+                  >
+                    {VIEW_LABELS[id]}
+                    {(badges[id] ?? 0) > 0 && (
+                      <span className="badge danger view-badge">{badges[id]! > 99 ? '99+' : badges[id]}</span>
+                    )}
+                  </button>
+                ))}
+              </div>
             </div>
-          )}
-        </div>
+          </div>
+        </header>
 
-      </div>
-
-      {/* Mobile: the collapsed tab badge toggles this session dropdown */}
-      {sessionsMenuOpen && (
-        <div className="session-tabs-dropdown">
-          {tabs.filter((s) => s !== selectedEntry).map((s) => (
-            <div key={s.sessionFile || s.id} className="session-menu-item">
+        <div className="chrome-nav-region">
+          <button className="chrome-drawer-close" data-chrome-close aria-label="Close menu"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+          <div className="chrome-context">
+            <div className="chrome-context-main">
+              <h1 className="chrome-context-title">
+                <button
+                  type="button"
+                  className="chrome-context-title-link"
+                  onClick={() => onViewChange('chat')}
+                  title="Open this session's chat"
+                >
+                  {displayName}
+                </button>
+              </h1>
+              <p className="chrome-context-desc">{VIEW_LABELS[activeView]}</p>
+            </div>
+            <div className="chrome-context-actions">
+              <PersonaMenu persona={persona} onChange={onPersonaChange} />
               <button
                 type="button"
-                className="session-menu-switch"
-                title={s.sessionName || s.id}
-                onClick={() => { setSessionsMenuOpen(false); onRunningSessionClick?.(s.id); }}
+                className="btn btn-sm"
+                aria-current={activeView === 'sessions' ? 'page' : undefined}
+                onClick={() => { if (activeView !== 'sessions') onViewChange('sessions'); }}
               >
-                <span className={`connection-dot ${s.compacting ? 'dot-blue' : s.active ? (s.streaming ? 'dot-yellow' : 'dot-amber') : 'dot-gray'}`} />
-                <span className="session-menu-item-label">{tabLabel(s)}</span>
+                Sessions
               </button>
-              {renderPinToggle(s, 'session-menu-pin')}
+              {onNewSession && (
+                <button type="button" className="btn btn-sm btn-primary" onClick={onNewSession}>
+                  <i className="fa-solid fa-plus" aria-hidden="true" /> New session
+                </button>
+              )}
             </div>
-          ))}
-        </div>
-      )}
+          </div>
 
-    </div>
+          <nav className="chrome-nav session-tabs" aria-label="Sessions">
+            {!sessionsLoaded && <span className="chrome-tab session-tabs-loading">Loading sessions…</span>}
+            {tabs.map((s, ti) => {
+              const label = tabLabel(s);
+              const fullName = s.sessionName || s.id;
+              const selected = s === selectedEntry;
+              const pinned = pinnedSet.has(s.sessionFile);
+              return (
+                <div key={s.sessionFile || s.id} className={`session-tab-item${selected ? ' is-active selected' : ''}${pinned ? ' pinned' : ''}`} data-tooltip={fullName}>
+                  <button
+                    type="button"
+                    className="chrome-tab session-tab"
+                    aria-current={selected ? 'page' : undefined}
+                    aria-label={`${fullName}${ti < 9 ? ` (Ctrl+Shift+${ti + 1})` : ''}`}
+                    onClick={() => (selected ? onViewChange('chat') : onRunningSessionClick?.(s.id))}
+                  >
+                    <span className={`connection-dot dot-${tabDot(s, selected)}`} />
+                    <span className="chrome-tab-text">{label}</span>
+                  </button>
+                  {renderPinToggle(s)}
+                  {!selected && !s.streaming && !s.compacting && (
+                    <button
+                      type="button"
+                      className="session-tab-close"
+                      aria-label={`Delete session ${s.sessionName || s.id}`}
+                      onClick={async () => {
+                        if (!window.confirm(`Delete session "${label}"? It will be moved to deleted-sessions.`)) return;
+                        try {
+                          await apiSend(API.sessions.item(s.id), 'DELETE');
+                          onSessionsRefreshed?.(await apiJSON(API.sessions.list));
+                        } catch {}
+                      }}
+                    >
+                      <i className="fa-solid fa-xmark session-tab-close-icon" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+        </div>
+      </div>
+
+      <div className="chrome-scrim" data-chrome-close />
+    </>
   );
 };

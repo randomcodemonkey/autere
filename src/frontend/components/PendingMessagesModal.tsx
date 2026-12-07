@@ -46,11 +46,11 @@ export const PendingMessagesModal: React.FC<{
     <Modal open onClose={onClose} className="modal-pending-messages">
       <div className="modal-header">
         <h3>Queued messages</h3>
-        <button className="modal-close" type="button" onClick={onClose}>✕</button>
+        <button className="modal-close" type="button" onClick={onClose}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
       </div>
       <div className="modal-body">
-        {error && <div className="settings-error">{error}</div>}
-        {rows.length === 0 && <div className="settings-empty">Nothing is queued for this turn.</div>}
+        {error && <div className="alert danger">{error}</div>}
+        {rows.length === 0 && <div className="alert info">Nothing is queued for this turn.</div>}
         {rows.map((row, i) => {
           const id = key(row, i);
           return (

@@ -39,11 +39,11 @@ export function UserCard({ username }: { username: string | null }) {
   };
 
   const pwField = (label: string, value: string, set: (v: string) => void) => (
-    <div className="settings-field">
-      <div className="settings-field-header">
-        <label className="settings-label">{label}</label>
+    <div className="field">
+      <div className="field-row">
+        <label className="field-label">{label}</label>
       </div>
-      <input type="password" className="settings-input" value={value} onChange={(e) => set(e.target.value)} autoComplete="new-password" />
+      <input type="password" className="input" value={value} onChange={(e) => set(e.target.value)} autoComplete="new-password" />
     </div>
   );
 
@@ -53,30 +53,30 @@ export function UserCard({ username }: { username: string | null }) {
         <span className="card-title">User</span>
         <span className="user-card-name">{username ?? '—'}</span>
       </div>
-      <div className="settings-content">
-        <div className="settings-section">
-          <div className="settings-section-head"><h3 className="settings-section-title">Appearance</h3></div>
-          <div className="settings-section-fields">
-            <div className="settings-field">
-              <div className="settings-field-header">
-                <label className="settings-label">Theme</label>
+      <div className="form-stack">
+        <div className="form-section">
+          <div className="form-section-head"><h3 className="form-section-title">Appearance</h3></div>
+          <div className="stack">
+            <div className="field">
+              <div className="field-row">
+                <label className="field-label">Theme</label>
               </div>
-              <div className="settings-description">Select theme, applies to all clients</div>
-              <select className="settings-input" value={theme} onChange={(e) => void changeTheme(e.target.value as ThemeId)}>
+              <div className="field-hint">Select theme, applies to all clients</div>
+              <select className="select" value={theme} onChange={(e) => void changeTheme(e.target.value as ThemeId)}>
                 {THEMES.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
               </select>
             </div>
             {themeMsg && <div className="user-card-msg">{themeMsg}</div>}
           </div>
         </div>
-        <div className="settings-section">
-          <div className="settings-section-head"><h3 className="settings-section-title">Password</h3></div>
-          <div className="settings-section-fields">
+        <div className="form-section">
+          <div className="form-section-head"><h3 className="form-section-title">Password</h3></div>
+          <div className="stack">
             {pwField('Current password', oldPw, setOldPw)}
             {pwField('New password', newPw, setNewPw)}
             {pwField('Confirm new password', confirm, setConfirm)}
-            <div className="btn-row-wrap">
-              <button className="btn btn-primary btn-row" onClick={() => void changePassword()} disabled={!oldPw || !newPw || !confirm}>Save password</button>
+            <div className="form-actions">
+              <button className="btn btn-primary" onClick={() => void changePassword()} disabled={!oldPw || !newPw || !confirm}>Save password</button>
             </div>
             {pwMsg && <div className="user-card-msg">{pwMsg}</div>}
           </div>

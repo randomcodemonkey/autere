@@ -28,13 +28,36 @@ rsync -a --delete dist-backend/ ~/dist-backend/
 # The compiled backend resolves bare imports starting at /home/autere/dist-backend
 # (chain: dist-backend/node_modules → ~/node_modules → …). The image's deps live
 # in ~/dist/node_modules — NOT in that chain — so put a node_modules where the
-# backend actually looks: the repo install (matches what was just built), falling
-# back to the image's prod install. It sits in $HOME on purpose: rsync --delete
-# on dist-backend/ would fight a link inside that tree.
-if [[ -d node_modules ]]; then
-  ln -sfn "$here/node_modules" "$HOME/node_modules"
-elif [[ -d "$HOME/dist/node_modules" ]]; then
-  ln -sfn "$HOME/dist/node_modules" "$HOME/node_modules"
+# backend actually looks. It sits in $HOME on purpose: rsync --delete on
+# dist-backend/ would fight a link inside that tree.
+#
+# Keep that tree satisfied from the lock: a dependency added since the image was
+# built (nodemailer, web-push) is otherwise missing and the backend dies at
+# startup with ERR_MODULE_NOT_FOUND. The check is the truth - image-baked trees
+# are root-owned, so only install when something actually does not resolve.
+cp package.json package-lock.json "$HOME/dist/"
+ln -sfn "$HOME/dist/node_modules" "$HOME/node_modules"
+
+# Every runtime import has to resolve from the tree the backend will use.
+runtime_deps_ok() {
+  node -e '
+const { createRequire } = require("node:module");
+const fs = require("node:fs");
+const home = process.env.HOME;
+const req = createRequire(home + "/dist-backend/backend/index.js");
+const { dependencies = {} } = JSON.parse(fs.readFileSync(home + "/dist/package.json", "utf8"));
+const missing = Object.keys(dependencies).filter((d) => { try { req.resolve(d); return false; } catch { return true; } });
+if (missing.length) { console.error(missing.join(" ")); process.exit(1); }
+'
+}
+
+if ! runtime_deps_ok; then
+  echo "build-dev: refreshing $HOME/dist/node_modules from the lock" >&2
+  if ! ( cd "$HOME/dist" && npm ci --omit=dev --no-audit --no-fund ); then
+    echo "build-dev: could not write $HOME/dist/node_modules (image-baked, root-owned):" >&2
+    echo "  sudo npm ci --omit=dev --prefix $HOME/dist" >&2
+  fi
+  runtime_deps_ok || { echo "build-dev: runtime deps still unresolved - do not restart yet" >&2; exit 1; }
 fi
 
 echo "build-dev done: dist, dist-backend, pi-ext-extra updated"

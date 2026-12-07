@@ -48,9 +48,9 @@ export const IssuesPage: React.FC<IssuesPageProps> = ({ issues, loadError, onRef
       <div className="card-header">
         <span className="card-title">Issues</span>
       </div>
-      {(loadError || error) && <div className="settings-error">{loadError || error}</div>}
+      {(loadError || error) && <div className="alert danger">{loadError || error}</div>}
       {issues.length === 0 ? (
-        !loadError && <div className="settings-description issues-empty">No issues. Agents create them with the autere_issue tool.</div>
+        !loadError && <div className="empty issues-empty"><p>No issues.</p> Agents create them with the autere_issue tool.</div>
       ) : (
         <DataTable columns={[
           { key: 'id', label: 'Issue' },
@@ -74,9 +74,9 @@ export const IssuesPage: React.FC<IssuesPageProps> = ({ issues, loadError, onRef
               </TD>
               <TD label="Actions" className="data-table-actions">
                 {!issue.acknowledged && (
-                  <button className="btn btn-row" type="button" onClick={() => acknowledge(issue.id)}>Acknowledge</button>
+                  <button className="btn btn" type="button" onClick={() => acknowledge(issue.id)}>Acknowledge</button>
                 )}
-                <button className="btn btn-row issue-delete" type="button" onClick={() => remove(issue.id)}>Delete</button>
+                <button className="btn issue-delete" type="button" onClick={() => remove(issue.id)}>Delete</button>
               </TD>
             </tr>
           ))}

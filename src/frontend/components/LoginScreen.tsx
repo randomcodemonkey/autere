@@ -20,33 +20,47 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ open, error, onLogin }
   };
 
   return (
-    <div className={`login-screen${open ? ' open' : ''}`}>
-      <div className="login-form-container">
-        <h2 className="login-title"><img className="logo-icon" src={url('/logo.svg')} alt="autere" /> autere</h2>
-        <form id="login-form" onSubmit={handleSubmit}>
-          <input
-            className="login-input"
-            type="text"
-            placeholder="Username"
-            autoComplete="username"
-            value={user}
-            onChange={(e) => setUser(e.target.value)}
-            autoFocus
-          />
-          <input
-            className="login-input"
-            type="password"
-            placeholder="Password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />
-          <div className={`login-error${error ? ' visible' : ''}`}>
-            {error}
+    <div className={`login${open ? ' open' : ''}`}>
+      <main className="login-main">
+        <header className="login-header">
+          <h1 className="login-title">
+            <img className="logo-icon" src={url('/logo.svg')} alt="" /> autere
+          </h1>
+          <p className="login-desc">Sign in to continue.</p>
+        </header>
+        <form id="login-form" className="card login-box" onSubmit={handleSubmit}>
+          <div className="field">
+            <label className="field-label" htmlFor="login-user">Username</label>
+            <input
+              id="login-user"
+              className="input"
+              type="text"
+              placeholder="Username"
+              autoComplete="username"
+              value={user}
+              onChange={(e) => setUser(e.target.value)}
+              autoFocus
+            />
           </div>
-          <button type="submit" className="login-btn">Login</button>
+          <div className="field">
+            <label className="field-label" htmlFor="login-pass">Password</label>
+            <input
+              id="login-pass"
+              className="input"
+              type="password"
+              placeholder="Password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+          {error && <div className="alert danger" role="alert">{error}</div>}
+          <div className="login-actions">
+            <button type="submit" className="btn btn-primary btn-block">Login</button>
+          </div>
         </form>
-      </div>
+      </main>
     </div>
   );
+
 };

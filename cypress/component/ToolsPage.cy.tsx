@@ -152,6 +152,6 @@ describe('ToolsPage', () => {
 
   it('shows the backend load error', () => {
     mount({ tools: [], loadError: 'Failed to load tools: boom' });
-    cy.get('.settings-error').should('contain', 'boom');
+    cy.get('.alert.danger').should('contain', 'boom');
   });
 });

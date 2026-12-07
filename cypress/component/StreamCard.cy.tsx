@@ -36,13 +36,23 @@ describe('StreamCard', () => {
     cy.get('.chat-session-name').should('not.exist');
   });
 
-  it('renders filter buttons with search last', () => {
+  it('renders three filter toggles, then search as its own icon action', () => {
     cy.mount(<StreamCard messages={[]} isStreaming={false} onNewSession={cy.stub()} />);
-    cy.get('.stream-filters .stream-toggle').should('have.length', 4);
-    cy.get('.stream-filters .stream-toggle').eq(0).should('contain', 'thinking');
-    cy.get('.stream-filters .stream-toggle').eq(1).should('contain', 'tools');
-    cy.get('.stream-filters .stream-toggle').eq(2).should('contain', 'edits');
-    cy.get('.stream-filters .stream-toggle').eq(3).should('contain', 'search');
+    cy.get('.stream-filters .btn').should('have.length', 3);
+    cy.get('.stream-filters .btn').eq(0).should('contain', 'thinking');
+    cy.get('.stream-filters .btn').eq(1).should('contain', 'tools');
+    cy.get('.stream-filters .btn').eq(2).should('contain', 'edits');
+    // Search is an action, not a toggle: icon-only ghost button after the group
+    cy.get('.stream-filters .stream-search-btn').should('not.exist');
+    cy.get('.stream-search-btn').should('have.class', 'btn-ghost');
+    cy.get('.stream-search-btn .fa-magnifying-glass').should('exist');
+    cy.get('.stream-search-btn').should('have.attr', 'aria-label').and('contain', 'Search');
+    // On toggles are plain grey buttons; switching one off makes it a ghost
+    cy.get('.stream-filters .btn').eq(0).should('not.have.class', 'btn-ghost');
+    cy.get('.stream-filters .btn').eq(0).click();
+    cy.get('.stream-filters .btn').eq(0).should('have.class', 'btn-ghost');
+    cy.get('.stream-filters .btn').eq(0).click();
+    cy.get('.stream-filters .btn').eq(0).should('not.have.class', 'btn-ghost');
   });
 
   it('opens the session search modal from the search button', () => {
@@ -305,14 +315,15 @@ describe('StreamCard', () => {
       { provider: 'p', id: 'm3', name: 'Mike' },
     ];
     cy.mount(<StreamCard messages={[]} isStreaming={false} onNewSession={cy.stub()} model={null} models={models} />);
-    cy.get('.chat-model-name').click();
-    cy.get('.chat-model-item .model-name').then(($n) => {
-      expect($n.toArray().map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim()))
-        .to.deep.eq(['Alpha (default)', 'Mike', 'Zeta']);
+    cy.get('.chat-model-toggle').click();
+    cy.get('.chat-model-option').then(($n) => {
+      expect($n.toArray().map((el) => el.textContent)).to.deep.eq([
+        'Alpha - p (default)', 'Mike - p', 'Zeta - p',
+      ]);
     });
   });
 
-  it('groups the model dropdown by provider when several providers are exposed', () => {
+  it('offers the provider-qualified value for every option', () => {
     const models = [
       { provider: 'anthropic', id: 'c2', name: 'Beta' },
       { provider: '9router', id: 'a1', name: 'Zeta' },
@@ -320,19 +331,31 @@ describe('StreamCard', () => {
       { provider: '9router', id: 'a2', name: 'Mike' },
     ];
     cy.mount(<StreamCard messages={[]} isStreaming={false} onNewSession={cy.stub()} model={null} models={models} />);
-    cy.get('.chat-model-name').click();
-    cy.get('.chat-model-group').then(($groups) => {
-      expect($groups.toArray().map((el) => el.textContent)).to.deep.eq(['9router', 'anthropic']);
+    // One flat alphabetical list, the provider always spelled out
+    cy.get('.chat-model-toggle').click();
+    cy.get('.chat-model-option').then(($n) => {
+      expect($n.toArray().map((el) => el.getAttribute('data-value'))).to.deep.eq([
+        'anthropic/c1', 'anthropic/c2', '9router/a2', '9router/a1',
+      ]);
     });
-    cy.get('.chat-model-item .model-name').then(($names) => {
-      expect($names.toArray().map((el) => (el.textContent || '').replace(/\s+/g, ' ').trim()))
-        .to.deep.eq(['Mike', 'Zeta', 'Alpha', 'Beta']);
-    });
-    // The per-row provider badge is replaced by the group heading
-    cy.get('.chat-model-item .model-provider').should('not.exist');
   });
 
-  it('marks only the active provider/model as active when ids collide', () => {
+  it('changes the model when an option is picked', () => {
+    const models = [
+      { provider: 'p', id: 'm1', name: 'Alpha', isDefault: true },
+      { provider: 'p', id: 'm2', name: 'Mike' },
+    ];
+    cy.intercept('PUT', '**/api/v1/session/model', { success: true, data: {} }).as('setModel');
+    cy.mount(
+      <StreamCard messages={[]} isStreaming={false} onNewSession={cy.stub()}
+        model={models[0]} models={models} sessionId="s1" />,
+    );
+    cy.get('.chat-model-toggle').click();
+    cy.get('.chat-model-option[data-value="p/m2"]').click();
+    cy.wait('@setModel').its('request.body').should('deep.include', { provider: 'p', modelId: 'm2' });
+  });
+
+  it('selects the active provider/model when ids collide', () => {
     const models = [
       { provider: 'openai', id: 'gpt-5.1', name: 'GPT-5.1' },
       { provider: 'openai', id: 'gpt-5.2', name: 'GPT-5.2' },
@@ -341,18 +364,28 @@ describe('StreamCard', () => {
     cy.mount(
       <StreamCard messages={[]} isStreaming={false} onNewSession={cy.stub()}
         model={{ provider: 'github-copilot', id: 'gpt-5.1', name: 'GPT-5.1' }}
-        models={models} activeModelId="gpt-5.1" />,
+        models={models} />,
     );
-    cy.get('.chat-model-name').click();
-    cy.get('.chat-model-item.active').should('have.length', 1);
-    cy.get('.chat-model-group').first().should('have.text', 'github-copilot');
-    cy.get('.chat-model-item').first().should('have.class', 'active');
+    cy.get('.chat-model-toggle').click();
+    cy.get('.chat-model-option.is-active').should('have.attr', 'data-value', 'github-copilot/gpt-5.1');
+  });
+
+  it('keeps a model the catalog does not list selectable', () => {
+    const models = [{ provider: 'p', id: 'm1', name: 'Alpha' }];
+    cy.mount(
+      <StreamCard messages={[]} isStreaming={false} onNewSession={cy.stub()}
+        model={{ provider: 'elsewhere', id: 'x9', name: 'Xenon' }} models={models} />,
+    );
+    cy.get('.chat-model-toggle').click();
+    cy.get('.chat-model-option.is-active').should('have.attr', 'data-value', 'elsewhere/x9');
+    cy.get('.chat-model-option').should('have.length', 2);
   });
 
   it('shows the active model on the second header row', () => {
-    cy.mount(<StreamCard messages={[]} isStreaming={false} onNewSession={() => {}} model={{ provider: 'openrouter', id: 'mimo-v2.3', name: 'mimo-v2.3:all' }} />);
-    cy.get('.chat-model-row').should('contain', 'openrouter - mimo-v2.3:all');
-    cy.get('.chat-model-provider').should('have.text', 'openrouter - ');
+    const model = { provider: 'openrouter', id: 'mimo-v2.3', name: 'mimo-v2.3:all' };
+    cy.mount(<StreamCard messages={[]} isStreaming={false} onNewSession={() => {}} model={model} models={[model]} />);
+    cy.get('.chat-model-row').should('contain', 'model');
+    cy.get('.chat-model-toggle').should('contain', 'mimo-v2.3:all');
     cy.get('.chat-model-external').should('not.exist');
   });
 
@@ -367,7 +400,7 @@ describe('StreamCard', () => {
       // Start scrolled away from the bottom
       $box[0].scrollTop = 0;
     });
-    cy.get('.stream-toggle').contains('tools').click();
+    cy.get('.stream-filters .btn').contains('tools').click();
     cy.get('.stream-box').then(($box) => {
       const b = $box[0];
       expect(b.scrollHeight - b.scrollTop - b.clientHeight).to.be.lessThan(5);
@@ -397,11 +430,10 @@ describe('StreamCard', () => {
     const onModelsFetched = cy.stub().as('onModelsFetched');
     cy.mount(<StreamCard messages={[]} isStreaming={false} onNewSession={() => {}} model={null} models={[]} onModelsFetched={onModelsFetched} />);
 
-    cy.get('.chat-model-name').click();
+    // The mount fetch came back empty: the model shows as plain text
     cy.wait('@models');
-    cy.get('.chat-model-empty').should('contain', 'No scoped models configured');
-    // Close and reopen — must fetch again (the old one-shot ref never did)
-    cy.get('body').type('{esc}');
+    cy.get('.chat-model-name').should('have.attr', 'title').and('contain', 'click to reload');
+    // Clicking it retries — no reload needed
     cy.get('.chat-model-name').click();
     cy.wait('@models');
     cy.get('@onModelsFetched').should('have.been.calledWith', [

@@ -99,7 +99,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ sect
   };
 
   const deviceBlock = !supported ? (
-    <div className="settings-description">
+    <div className="field-hint">
       Web notifications are unavailable in this browser context —{' '}
       {!isSecureContext
         ? 'the page is not served over HTTPS (or localhost), which iOS and desktop browsers require before exposing notifications to a site.'
@@ -108,19 +108,19 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ sect
           : 'this browser has no service-worker support.'}
     </div>
   ) : permission === 'denied' ? (
-    <div className="settings-description">
+    <div className="field-hint">
       Notifications are blocked — allow them for this site in your browser settings, then reload.
     </div>
   ) : subscribed ? (
     <>
-      <div className="settings-description">Subscribed — this device receives the notifications selected below.</div>
+      <div className="field-hint">Subscribed — this device receives the notifications selected below.</div>
       <button className="btn" type="button" disabled={busy} onClick={disable}>
         {busy ? 'Working…' : 'Unsubscribe this device'}
       </button>
     </>
   ) : (
     <>
-      <div className="settings-description">
+      <div className="field-hint">
         Not subscribed — subscribe this device to receive the notifications selected below (requires a service worker;
         iOS needs the app added to the home screen).
       </div>
@@ -131,14 +131,14 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ sect
   );
 
   return (
-    <div className="settings-section">
-      <div className="settings-section-head">
-        <h3 className="settings-section-title">Notifications</h3>
+    <div className="form-section">
+      <div className="form-section-head">
+        <h3 className="form-section-title">Notifications</h3>
       </div>
-      <div className="settings-section-fields">
-        <div className="settings-field">
-          <div className="settings-field-header">
-            <label className="settings-label">This device</label>
+      <div className="stack">
+        <div className="field">
+          <div className="field-row">
+            <label className="field-label">This device</label>
           </div>
           {deviceBlock}
           {error && <div className="settings-error">{error}</div>}
@@ -152,26 +152,26 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ sect
           if (field.key !== 'notifySmtp' && field.key.startsWith('notifySmtp') && !smtpEnabled) return null;
           if (field.key === 'notifyEmailAddress' && !smtpEnabled) return null;
           return (
-          <div key={field.key} className="settings-field">
-            <div className="settings-field-header">
-              <label className="settings-label">{field.label}</label>
+          <div key={field.key} className="field">
+            <div className="field-row">
+              <label className="field-label">{field.label}</label>
               {field.type === 'toggle' && (
-                <label className="settings-toggle">
+                <label className="toggle">
                   <input
                     type="checkbox"
                     checked={settings[field.key] !== false}
                     onChange={(e) => handleChange(field.key, e.target.checked)}
                   />
-                  <span className="settings-toggle-slider" />
+                  <span className="toggle-slider" />
                 </label>
               )}
             </div>
-            {field.description && <div className="settings-description">{field.description}</div>}
+            {field.description && <div className="field-hint">{field.description}</div>}
             {field.type === 'number' && (
               <input
                 type="number"
                 min={0}
-                className="settings-input"
+                className="input"
                 value={String(settings[field.key] ?? '')}
                 onChange={(e) => handleChange(field.key, e.target.value)}
               />
@@ -179,7 +179,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ sect
             {(field.type === 'text' || field.type === 'password') && (
               <input
                 type={field.type === 'password' ? 'password' : 'text'}
-                className="settings-input"
+                className="input"
                 placeholder={field.placeholder}
                 autoComplete={field.type === 'password' ? 'new-password' : undefined}
                 value={String(settings[field.key] ?? '')}
@@ -188,7 +188,7 @@ export const NotificationsSection: React.FC<NotificationsSectionProps> = ({ sect
             )}
             {field.type === 'select' && (
               <select
-                className="settings-input"
+                className="select"
                 value={String(settings[field.key] ?? field.options?.[0]?.value ?? '')}
                 onChange={(e) => handleChange(field.key, e.target.value)}
               >

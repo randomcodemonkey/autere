@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom';
 import Editor, { loader } from '@monaco-editor/react';
 import { renderEditDiff } from './ChatMessage';
+import { Caret } from './Caret';
 // Editor core + Monarch syntax highlighting for all bundled basic languages,
 // WITHOUT the semantic language-service contribs (ts/json/css/html) — their
 // workers crash in monaco 0.56 (unhandled rejections). Highlighting is
@@ -39,7 +40,7 @@ function langFor(name: string): string {
 }
 
 interface FileRoot { path: string; access: 'read' | 'rw' }
-interface DirEntry { name: string; type: 'file' | 'dir'; size: number; mtime: number }
+interface DirEntry { name: string; type: 'file' | 'dir'; size: number; mtime: number; warn?: boolean }
 interface RepoEntry extends FileRoot { isRepo: boolean }
 interface Commit { hash: string; short: string; author: string; date: number; subject: string }
 interface RepoDetail { root: string; branch: string; changed: { x: string; y: string; path: string }[]; remotes: { name: string; url: string }[]; commits: Commit[]; hasMore: boolean }
@@ -51,6 +52,8 @@ interface TreeRow {
   depth: number;
   access: 'read' | 'rw';
   expanded: boolean;
+  /** Directory listing failed: render the row as a warning, not a file. */
+  warn?: boolean;
 }
 
 const parentDir = (p: string) => p.slice(0, p.lastIndexOf('/')) || p;
@@ -214,7 +217,7 @@ const FileBrowser: React.FC<{
       setChildren((prev) => new Map(prev).set(dir, list));
     } catch (e: any) {
       // Surface load failures on the directory row itself
-      setChildren((prev) => new Map(prev).set(dir, [{ name: `⚠ ${e.message}`, type: 'file', size: 0, mtime: 0 }]));
+      setChildren((prev) => new Map(prev).set(dir, [{ name: e.message, type: 'file', size: 0, mtime: 0, warn: true }]));
     }
   }, [reposMode]); // reposMode flips without a remount (in-place reconcile) — must re-capture
 
@@ -457,7 +460,7 @@ const FileBrowser: React.FC<{
         for (const e of children.get(dir) || []) {
           const p = `${dir}/${e.name}`;
           const isDir = e.type === 'dir';
-          out.push({ path: p, name: e.name, type: isDir ? 'dir' : 'file', depth, access: accessFor(p), expanded: isDir && expanded.has(p) });
+          out.push({ path: p, name: e.name, type: isDir ? 'dir' : 'file', depth, access: accessFor(p), expanded: isDir && expanded.has(p), warn: e.warn });
           if (isDir && expanded.has(p)) walk(p, depth + 1);
         }
       };
@@ -592,22 +595,26 @@ const FileBrowser: React.FC<{
   return (
     <>
       <div className="files-tree">
-        {/* Reuses the changes bar styles — identical search chrome */}
-        <div className="changes-files-bar">
+        <div className="toolbar">
           <input
-            className="changes-search files-search"
-            type="text"
+            className="input input--sm grow"
+            type="search"
             placeholder="Search.."
+            aria-label="Search files"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          {scanning ? <span className="search-scan" /> : searching && matches!.size > 0 && <span className="changes-count">{matches!.size >= SEARCH_MAX_MATCHES ? `${SEARCH_MAX_MATCHES}+` : matches!.size}</span>}
+          {scanning
+            ? <span className="spinner" aria-label="Scanning" />
+            : searching && matches!.size > 0 && (
+              <span className="muted">{matches!.size >= SEARCH_MAX_MATCHES ? `${SEARCH_MAX_MATCHES}+` : matches!.size}</span>
+            )}
         </div>
         <div className="files-tree-list">
           {roots.length === 0 && !searching && !error && (
-            <div className="files-empty-sm">{reposMode ? 'No repository folders configured — add them in Settings → Files → Repositories' : 'Loading…'}</div>
+            <div className="empty">{reposMode ? 'No repository folders configured - add them in Settings -> Files -> Repositories' : 'Loading…'}</div>
           )}
-          {viewRows.length === 0 && searching && !scanning && <div className="files-empty-sm">No matches</div>}
+          {viewRows.length === 0 && searching && !scanning && <div className="empty">No matches</div>}
           {viewRows.map((r) => (
             <div
               key={r.path}
@@ -620,8 +627,8 @@ const FileBrowser: React.FC<{
                 toggleDir(r.path);
               }}
             >
-            <span className="files-chev">{r.type !== 'file' ? (r.expanded ? '▾' : '▸') : ''}</span>
-            <span className={`files-name${gitStatusFor(r.path) ? ` files-git-${gitStatusFor(r.path)}` : ''}`} title={r.name}>{r.name}{!reposMode && isModified(r.path) && <span className="files-mod-dot" title="Modified this session">•</span>}</span>
+            <span className="files-chev">{r.type !== 'file' ? <Caret open={r.expanded} /> : ''}</span>
+            <span className={`files-name${gitStatusFor(r.path) ? ` files-git-${gitStatusFor(r.path)}` : ''}`} title={r.name}>{r.warn && <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" /> }{r.name}{!reposMode && isModified(r.path) && <span className="files-mod-dot" title="Modified this session">•</span>}</span>
             {r.type === 'root' && (
               <>
                 {/* ReposMode roots: Status opens the details pane (repo details
@@ -675,7 +682,7 @@ const FileBrowser: React.FC<{
           <div className="repo-detail">
             <div className="repo-detail-title">{repoDetail.root}</div>
             <div className="repo-meta">
-              <span className="repo-branch" title="Current branch">⎇ {repoDetail.branch || 'no commits'}</span>
+              <span className="repo-branch" title="Current branch"><i className="fa-solid fa-code-branch" aria-hidden="true" /> {repoDetail.branch || 'no commits'}</span>
               <span className="repo-count" title="Uncommitted changes">{repoDetail.changed.length} changed</span>
             </div>
             <div className="repo-section">
@@ -741,7 +748,7 @@ const FileBrowser: React.FC<{
         {detailTab === 'commits' && fileCommits !== null ? (
           <div className="repo-log repo-file-log">
             {fileCommits.length === 0 ? (
-              <div className="files-empty">No commits recorded for this file</div>
+              <div className="empty empty--panel">No commits recorded for this file</div>
             ) : fileCommits.map((cm) => (
               <div key={cm.hash} className="repo-commit-row" title={cm.hash}>
                 <span className="repo-commit-hash">{cm.short}</span>
@@ -753,7 +760,7 @@ const FileBrowser: React.FC<{
         ) : detailTab === 'diff' && diffText !== null ? (
           <div className="files-editor files-diff-editor">{renderEditDiff(diffText, false, 99999)}</div>
         ) : selected && readInfo?.binary ? (
-          <div className="files-empty">Binary file — no preview</div>
+          <div className="empty empty--panel">Binary file — no preview</div>
         ) : selected && baseline !== null ? (
           <div className="files-editor">
             <Editor
@@ -776,7 +783,7 @@ const FileBrowser: React.FC<{
         ) : showRepoPane ? (
           error ? <div className="files-error">{error}</div> : null
         ) : (
-          <div className="files-empty">{selected ? error || 'No file selected' : 'Select a file to view or edit'}</div>
+          <div className="empty empty--panel">{selected ? error || 'No file selected' : 'Select a file to view or edit'}</div>
         )}
       </div>
     </>

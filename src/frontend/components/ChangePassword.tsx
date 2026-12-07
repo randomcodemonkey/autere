@@ -38,7 +38,7 @@ export const ChangePasswordScreen: React.FC<ChangePasswordProps> = ({ username, 
     <div className="login-screen open">
       <div className="login-form-container">
         <h2 className="login-title">Change password</h2>
-        <div className="settings-description users-change-note">
+        <div className="field-hint users-change-note">
           {username ? `Welcome, ${username}. ` : ''}Set a new password before continuing.
         </div>
         <form onSubmit={submit}>

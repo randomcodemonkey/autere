@@ -102,10 +102,10 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({ tools, loadError, onRefres
         <span className="card-title">Tools</span>
         {isAdmin && <button className="btn btn-primary" onClick={openNew}>New Tool</button>}
       </div>
-      {(loadError || error) && <div className="settings-error">{loadError || error}</div>}
+      {(loadError || error) && <div className="alert danger">{loadError || error}</div>}
       {tools.length === 0 ? (
         !loadError && (
-          <div className="settings-description tools-empty">
+          <div className="field-hint tools-empty">
             {isAdmin
               ? 'No tools yet. Create one with "New Tool" — a single toolCall(...) function per tool.'
               : 'No tools yet. An admin can add scripted tools.'}
@@ -146,15 +146,15 @@ export const ToolsPage: React.FC<ToolsPageProps> = ({ tools, loadError, onRefres
               </TD>
               {isAdmin && (
                 <TD label="Actions" className="data-table-actions">
-                  <button className="btn btn-row" type="button" onClick={() => openTool(tool, false)}>Edit</button>
-                  <button className="btn btn-danger btn-row tool-delete" type="button" onClick={() => remove(tool.name)}>Delete</button>
+                  <button className="btn btn" type="button" onClick={() => openTool(tool, false)}>Edit</button>
+                  <button className="btn btn-danger btn tool-delete" type="button" onClick={() => remove(tool.name)}>Delete</button>
                 </TD>
               )}
             </tr>
           ))}
         </DataTable>
       )}
-      <div className="settings-description tools-hint">
+      <div className="field-hint tools-hint">
         Each tool runs in its own jailed process: no environment, and no filesystem or network
         unless the tool opts in. Filesystem access is an empty, throwaway directory — never the
         host tree.
@@ -221,13 +221,13 @@ const ToolForm: React.FC<ToolFormProps> = ({ draft, onChange, editingName, readO
     <Modal open={true} onClose={onClose} className="modal-tools">
       <div className="modal-header">
         <h3>{readOnly ? editingName : editingName ? `Edit ${editingName}` : 'New tool'}</h3>
-        <button className="modal-close" onClick={onClose}>✕</button>
+        <button className="modal-close" onClick={onClose}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
       </div>
       <form className="modal-body users-form" onSubmit={submit}>
         <label className="users-field">
           <span>Name</span>
           <input
-            className="settings-input tool-name-input"
+            className="input tool-name-input"
             type="text"
             value={draft.name}
             disabled={readOnly || editingName !== null}
@@ -238,7 +238,7 @@ const ToolForm: React.FC<ToolFormProps> = ({ draft, onChange, editingName, readO
         <label className="users-field">
           <span>Description</span>
           <textarea
-            className="settings-input tool-description-input"
+            className="input tool-description-input"
             rows={2}
             disabled={readOnly}
             value={draft.description}
@@ -249,7 +249,7 @@ const ToolForm: React.FC<ToolFormProps> = ({ draft, onChange, editingName, readO
         <label className="users-field">
           <span>Timeout (seconds, max {MAX_TIMEOUT_SEC})</span>
           <input
-            className="settings-input tool-timeout-input"
+            className="input tool-timeout-input"
             type="number"
             min={1}
             max={MAX_TIMEOUT_SEC}
@@ -273,7 +273,7 @@ const ToolForm: React.FC<ToolFormProps> = ({ draft, onChange, editingName, readO
         <label className="users-field">
           <span>Script — define <code>toolCall(...)</code>; its arguments are this tool's parameters</span>
           <textarea
-            className="settings-input tool-script-input"
+            className="input tool-script-input"
             rows={16}
             disabled={readOnly}
             spellCheck={false}
@@ -281,13 +281,13 @@ const ToolForm: React.FC<ToolFormProps> = ({ draft, onChange, editingName, readO
             onChange={(e) => set({ script: e.target.value })}
           />
         </label>
-        <div className="settings-description">
+        <div className="field-hint">
           Runs in a separate process without environment access. Filesystem and network are off by
           default; with filesystem on, the tool still sees only its own empty directory. Only the
           returned value (must be JSON-serializable) comes back.
         </div>
         <div className={`login-error${error ? ' visible' : ''}`}>{error}</div>
-        <div className="btn-group">
+        <div className="btn-group btn-group--vertical">
           {!readOnly && (
             <button type="submit" className="btn btn-primary" disabled={saving}>
               {saving ? 'Saving…' : editingName ? 'Save' : 'Create tool'}

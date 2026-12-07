@@ -7,6 +7,7 @@ import { ApiTokensSection } from './ApiTokensSection';
 import { NotificationsSection } from './NotificationsSection';
 import { Modal } from './Modal';
 import { API } from '../api-paths';
+import { SESSION_TAB_LIMIT_DEFAULT, SESSION_TAB_LIMIT_MAX, SESSION_TAB_LIMIT_MIN } from '../../shared/settings';
 import type { SettingSection, SettingField } from '../types';
 import { apiJSON, apiSend, apiBody, JSON_HEADERS } from '../api';
 
@@ -20,7 +21,9 @@ interface SettingsCardProps {
 const normalizeSessionTabLimit = (value: unknown): number => {
   const parsed = typeof value === 'number' ? value
     : typeof value === 'string' && value.trim() ? Number(value) : NaN;
-  return Number.isFinite(parsed) ? Math.max(1, Math.min(20, Math.floor(parsed))) : 8;
+  return Number.isFinite(parsed)
+    ? Math.max(SESSION_TAB_LIMIT_MIN, Math.min(SESSION_TAB_LIMIT_MAX, Math.floor(parsed)))
+    : SESSION_TAB_LIMIT_DEFAULT;
 };
 
 // Module-level ON PURPOSE: a component type defined inside the render
@@ -28,10 +31,10 @@ const normalizeSessionTabLimit = (value: unknown): number => {
 // every wrapped input lost focus on any re-render (SSE events included),
 // making text fields unusable. Hoisted = stable type = DOM preserved.
 const FieldShell: React.FC<{ field: SettingField; children: React.ReactNode }> = ({ field, children }) => (
-  <div className="settings-field">
-    <label className="settings-label">{field.label}</label>
-    {field.description && <div className="settings-description">{field.description}</div>}
+  <div className="field">
+    <label className="field-label">{field.label}</label>
     {children}
+    {field.description && <div className="field-hint">{field.description}</div>}
   </div>
 );
 
@@ -150,14 +153,14 @@ const McpServersSection: React.FC<{ field: SettingField; value: unknown; onChang
   };
 
   return (
-    <div className="settings-section">
-      <div className="settings-section-head">
-        <h3 className="settings-section-title">{field.label}</h3>
-        <button className="btn btn-primary btn-row mcp-add-btn" type="button" onClick={openAdd}>
+    <div className="form-section">
+      <div className="form-section-head">
+        <h3 className="form-section-title">{field.label}</h3>
+        <button className="btn btn-primary btn mcp-add-btn" type="button" onClick={openAdd}>
           Add MCP Server
         </button>
       </div>
-      {field.description && <div className="settings-description">{field.description}</div>}
+      {field.description && <div className="field-hint">{field.description}</div>}
       {names.length === 0 ? (
         <div className="mcp-empty">No MCP servers configured.</div>
       ) : (
@@ -180,7 +183,7 @@ const McpServersSection: React.FC<{ field: SettingField; value: unknown; onChang
                     <td data-label="Exposure">{server.exposure || 'codemode'}{hiddenCount ? ` · ${hiddenCount} hidden` : ''}</td>
                     <td data-label="Status">{server.enabled === false ? 'Disabled' : 'Enabled'}</td>
                     <td data-label="Actions" className="data-table-actions">
-                      <button className="btn btn-default mcp-edit" type="button" onClick={() => openEdit(name)}>Edit</button>
+                      <button className="btn btn-ghost mcp-edit" type="button" onClick={() => openEdit(name)}>Edit</button>
                       <button className="btn btn-danger mcp-remove" type="button" onClick={() => remove(name)} title={`Remove ${name}`}>Remove</button>
                     </td>
                   </tr>
@@ -194,17 +197,17 @@ const McpServersSection: React.FC<{ field: SettingField; value: unknown; onChang
         <Modal open onClose={() => setEditing(null)} className="modal-mcp">
           <div className="modal-header">
             <h3>{editing.originalName ? `Edit MCP server: ${editing.originalName}` : 'Add MCP server'}</h3>
-            <button className="modal-close" type="button" onClick={() => setEditing(null)}>✕</button>
+            <button className="modal-close" type="button" onClick={() => setEditing(null)}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
           </div>
           <div className="modal-body mcp-edit-form">
             {editing.error && <div className="settings-error">{editing.error}</div>}
             <label className="mcp-edit-field">
               <span>Name</span>
-              <input className="settings-input mcp-name" value={editing.draft.name} onChange={(e) => updateDraft({ name: e.target.value })} />
+              <input className="input mcp-name" value={editing.draft.name} onChange={(e) => updateDraft({ name: e.target.value })} />
             </label>
             <label className="mcp-edit-field">
               <span>Type</span>
-              <select className="settings-input mcp-kind" value={editing.draft.type} onChange={(e) => updateDraft({ type: e.target.value as 'stdio' | 'http' })}>
+              <select className="select mcp-kind" value={editing.draft.type} onChange={(e) => updateDraft({ type: e.target.value as 'stdio' | 'http' })}>
                 <option value="stdio">stdio</option>
                 <option value="http">HTTP</option>
               </select>
@@ -213,29 +216,29 @@ const McpServersSection: React.FC<{ field: SettingField; value: unknown; onChang
               <>
                 <label className="mcp-edit-field">
                   <span>Command</span>
-                  <input className="settings-input mcp-command" value={editing.draft.command} placeholder="npx -y @modelcontextprotocol/server-everything" onChange={(e) => updateDraft({ command: e.target.value })} />
+                  <input className="input mcp-command" value={editing.draft.command} placeholder="npx -y @modelcontextprotocol/server-everything" onChange={(e) => updateDraft({ command: e.target.value })} />
                 </label>
                 <label className="mcp-edit-field">
                   <span>Arguments (comma separated)</span>
-                  <input className="settings-input mcp-args" value={editing.draft.args} placeholder="-y, @modelcontextprotocol/server-everything" onChange={(e) => updateDraft({ args: e.target.value })} />
+                  <input className="input mcp-args" value={editing.draft.args} placeholder="-y, @modelcontextprotocol/server-everything" onChange={(e) => updateDraft({ args: e.target.value })} />
                 </label>
               </>
             ) : (
               <>
                 <label className="mcp-edit-field">
                   <span>URL</span>
-                  <input className="settings-input mcp-command" value={editing.draft.url} placeholder="https://example.com/mcp" onChange={(e) => updateDraft({ url: e.target.value })} />
+                  <input className="input mcp-command" value={editing.draft.url} placeholder="https://example.com/mcp" onChange={(e) => updateDraft({ url: e.target.value })} />
                 </label>
                 <label className="mcp-edit-field">
                   <span>HTTP headers</span>
-                  <span className="settings-description">One per line: Name: value</span>
-                  <textarea className="settings-input mcp-headers-editor" rows={5} value={editing.draft.headers} placeholder={'Authorization: Bearer token\nX-Custom: value'} onChange={(e) => updateDraft({ headers: e.target.value })} />
+                  <span className="field-hint">One per line: Name: value</span>
+                  <textarea className="input mcp-headers-editor" rows={5} value={editing.draft.headers} placeholder={'Authorization: Bearer token\nX-Custom: value'} onChange={(e) => updateDraft({ headers: e.target.value })} />
                 </label>
               </>
             )}
             <label className="mcp-edit-field">
               <span>Exposure</span>
-              <select className="settings-input mcp-exposure" value={editing.draft.exposure} onChange={(e) => updateDraft({ exposure: e.target.value })}>
+              <select className="select mcp-exposure" value={editing.draft.exposure} onChange={(e) => updateDraft({ exposure: e.target.value })}>
                 <option value="codemode">codemode</option>
                 <option value="deferred">deferred (tool search)</option>
                 <option value="direct">direct</option>
@@ -243,19 +246,19 @@ const McpServersSection: React.FC<{ field: SettingField; value: unknown; onChang
             </label>
             <label className="mcp-edit-field">
               <span>Hidden tools</span>
-              <span className="settings-description">One pattern per line; * matches any characters (delete_*). Hidden tools stay out of MCP search, codemode and the model. Applies once the session restarts.</span>
-              <textarea className="settings-input mcp-hidden-tools" rows={3} value={editing.draft.hiddenTools} placeholder={'delete_*\nlist_secrets'} onChange={(e) => updateDraft({ hiddenTools: e.target.value })} />
+              <span className="field-hint">One pattern per line; * matches any characters (delete_*). Hidden tools stay out of MCP search, codemode and the model. Applies once the session restarts.</span>
+              <textarea className="input mcp-hidden-tools" rows={3} value={editing.draft.hiddenTools} placeholder={'delete_*\nlist_secrets'} onChange={(e) => updateDraft({ hiddenTools: e.target.value })} />
             </label>
             <label className="mcp-edit-field">
               <span>Description</span>
-              <textarea className="settings-input" rows={2} value={editing.draft.description} placeholder="What this server offers" onChange={(e) => updateDraft({ description: e.target.value })} />
+              <textarea className="input" rows={2} value={editing.draft.description} placeholder="What this server offers" onChange={(e) => updateDraft({ description: e.target.value })} />
             </label>
             <label className="mcp-edit-enabled">
               <input type="checkbox" checked={editing.draft.enabled} onChange={(e) => updateDraft({ enabled: e.target.checked })} />
               <span>Enabled</span>
             </label>
             <div className="mcp-modal-actions">
-              <button className="btn btn-default" type="button" onClick={() => setEditing(null)}>Cancel</button>
+              <button className="btn btn-ghost" type="button" onClick={() => setEditing(null)}>Cancel</button>
               <button className="btn btn-primary" type="button" onClick={save}>Save server</button>
             </div>
           </div>
@@ -286,7 +289,7 @@ const FolderIgnoreAdd: React.FC<{ onAdd: (path: string) => void; items: FolderIg
         onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } }}
         onChange={(e) => setPath(e.target.value)}
       />
-      <button className="btn btn-primary btn-row sortable-list-add-btn" type="button" disabled={!path.trim()} onClick={submit}>
+      <button className="btn btn-primary btn sortable-list-add-btn" type="button" disabled={!path.trim()} onClick={submit}>
         Add folder
       </button>
     </div>
@@ -349,22 +352,22 @@ const ModelsSection: React.FC<{
     handleChange('enabledModels', on ? [...enabled, k] : enabled.filter((e) => e !== k));
   };
   return (
-    <div className="settings-section">
-      <div className="settings-section-head">
-        <h3 className="settings-section-title">{section.label}</h3>
-        <button className="btn btn-primary btn-row models-update-btn" type="button" disabled={modelsLoading} onClick={loadCatalog}>
+    <div className="form-section">
+      <div className="form-section-head">
+        <h3 className="form-section-title">{section.label}</h3>
+        <button className="btn btn-primary btn models-update-btn" type="button" disabled={modelsLoading} onClick={loadCatalog}>
           {modelsLoading ? 'Updating models…' : 'Update available models'}
         </button>
       </div>
-      <div className="settings-section-fields">
+      <div className="stack">
         {catalog === null && (
-          <div className="settings-description">{modelsLoading ? 'Loading models from pi…' : 'Update loads the model catalog from pi.'}</div>
+          <div className="field-hint">{modelsLoading ? 'Loading models from pi…' : 'Update loads the model catalog from pi.'}</div>
         )}
-        <div className="settings-field">
-          <div className="settings-description">
+        <div className="field">
+          <div className="field-hint">
             Per-model values apply to ENABLED models; saving restarts the agent.
           </div>
-          {modelsError && <div className="settings-description">{modelsError}</div>}
+          {modelsError && <div className="field-hint">{modelsError}</div>}
           {catalog !== null && (
             <div className="models-default-line">
               <span className="models-default-label">Default model for new sessions:</span>{' '}
@@ -373,7 +376,7 @@ const ModelsSection: React.FC<{
           )}
           {catalog !== null && (
             rows.length === 0 ? (
-              <div className="settings-description">No models reported by pi.</div>
+              <div className="field-hint">No models reported by pi.</div>
             ) : (
               <table className="data-table models-table">
                 <thead>
@@ -418,7 +421,7 @@ const ModelsSection: React.FC<{
                         <td data-label="Enabled"><input type="checkbox" checked={on} onChange={(e) => toggleEnabled(k, e.target.checked)} /></td>
                         <td data-label="Thinking level">
                           <select
-                            className="settings-input"
+                            className="select"
                             value={String(mapVal('modelThinkingLevels', k) ?? '')}
                             onChange={(e) => setMapEntry('modelThinkingLevels', k, e.target.value)}
                           >
@@ -430,7 +433,7 @@ const ModelsSection: React.FC<{
                         <td data-label="Reserved context">
                           <input
                             type="number"
-                            className="settings-input"
+                            className="input"
                             min={0}
                             max={90}
                             placeholder="default"
@@ -440,7 +443,7 @@ const ModelsSection: React.FC<{
                         </td>
                         <td data-label="Image mode">
                           <select
-                            className="settings-input"
+                            className="select"
                             value={String(mapVal('visionByModel', k) ?? '')}
                             onChange={(e) => setMapEntry('visionByModel', k, e.target.value)}
                           >
@@ -604,28 +607,28 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
 
     if (field.type === 'toggle') {
       return (
-        <div key={field.key} className="settings-field">
-          <div className="settings-field-header">
-            <label className="settings-label">{field.label}</label>
-            <label className="settings-toggle">
+        <div key={field.key} className="field">
+          <div className="field-row">
+            <label className="field-label">{field.label}</label>
+            <label className="toggle">
               <input type="checkbox" checked={!!value} onChange={(e) => handleChange(field.key, e.target.checked)} />
-              <span className="settings-toggle-slider" />
+              <span className="toggle-slider" />
             </label>
           </div>
-          {field.description && <div className="settings-description">{field.description}</div>}
+          {field.description && <div className="field-hint">{field.description}</div>}
         </div>
       );
     }
 
     if (field.type === 'select') {
       return (
-        <div key={field.key} className="settings-field">
-          <div className="settings-field-header">
-            <label className="settings-label">{field.label}</label>
+        <div key={field.key} className="field">
+          <div className="field-row">
+            <label className="field-label">{field.label}</label>
           </div>
-          {field.description && <div className="settings-description">{field.description}</div>}
+          {field.description && <div className="field-hint">{field.description}</div>}
           <select
-            className="settings-input"
+            className="select"
             value={value as string}
             onChange={(e) => handleChange(field.key, e.target.value)}
           >
@@ -647,24 +650,24 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
       const pkgLabel = (pkg: string) => pkg.startsWith('local:') ? pkg.slice('local:'.length) : pkg;
       return (
         <FieldShell key={field.key} field={field}>
-          <div className="settings-packages">
+          <div className="stack">
             {availablePackages.length === 0 && custom.length === 0 && (
-              <div className="settings-description">No extensions installed in the master pi environment</div>
+              <div className="field-hint">No extensions installed in the master pi environment</div>
             )}
             {[...availablePackages].sort((a, b) => pkgLabel(a).localeCompare(pkgLabel(b))).map((pkg) => (
-              <label key={pkg} className="settings-package-item">
+              <label key={pkg} className="checkbox-row">
                 <input
                   type="checkbox"
                   checked={enabled.includes(pkg)}
                   onChange={(e) => togglePkg(pkg, e.target.checked)}
                 />
-                <span className="settings-package-name">{pkgLabel(pkg)}</span>
+                <span>{pkgLabel(pkg)}</span>
               </label>
             ))}
             {custom.map((pkg) => (
-              <label key={pkg} className="settings-package-item">
+              <label key={pkg} className="checkbox-row">
                 <input type="checkbox" checked onChange={() => togglePkg(pkg, false)} />
-                <span className="settings-package-name">{pkg}</span>
+                <span>{pkg}</span>
               </label>
             ))}
           </div>
@@ -710,7 +713,7 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
                 <label className="settings-ig-toggle" title="Hide from the Files file browser">
                   <input type="checkbox" checked={!!it.files} onChange={(e) => setItem(i, { files: e.target.checked })} /> files
                 </label>
-                <button className="sortable-list-remove" onClick={() => handleChange(field.key, items.filter((_, j) => j !== i))} title="Remove">✕</button>
+                <button className="sortable-list-remove" onClick={() => handleChange(field.key, items.filter((_, j) => j !== i))} title="Remove"><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
               </div>
             ))}
             <FolderIgnoreAdd
@@ -730,7 +733,7 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
       return (
         <FieldShell key={field.key} field={field}>
           <textarea
-            className="settings-input"
+            className="input"
             rows={5}
             value={value}
             placeholder={field.placeholder || ''}
@@ -741,7 +744,7 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
             <div className="settings-summary-prompt">
               <button
                 type="button"
-                className="btn btn-default settings-summary-toggle"
+                className="btn btn-ghost settings-summary-toggle"
                 onClick={() => setShowSummaryPromptModal(true)}
               >
                 Show final prompt
@@ -750,16 +753,16 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
                 <Modal open onClose={() => setShowSummaryPromptModal(false)} className="modal-compaction-prompt">
                   <div className="modal-header">
                     <h3>Final compaction prompts</h3>
-                    <button className="modal-close" onClick={() => setShowSummaryPromptModal(false)}>✕</button>
+                    <button className="modal-close" onClick={() => setShowSummaryPromptModal(false)}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
                   </div>
                   <div className="modal-body">
                     {!summaryPrompt ? (
-                      <div className="settings-description">Loading final prompt…</div>
+                      <div className="field-hint">Loading final prompt…</div>
                     ) : summaryPrompt.fresh === null ? (
-                    <div className="settings-description">Final prompt preview is unavailable on this server.</div>
+                    <div className="field-hint">Final prompt preview is unavailable on this server.</div>
                   ) : (
                     <>
-                      <div className="settings-description">Effective prompt: pi's default plus your custom instructions (if any):</div>
+                      <div className="field-hint">Effective prompt: pi's default plus your custom instructions (if any):</div>
                       {[["Fresh compaction", summaryPrompt.fresh], ['Update of a previous summary', summaryPrompt.update]].map(([label, text]) => (
                         <div key={label as string} className="settings-summary-block">
                           <div className="settings-summary-label">{label}</div>
@@ -781,7 +784,7 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
       <FieldShell key={field.key} field={field}>
         <input
           type={field.type}
-          className="settings-input"
+          className="input"
           value={value}
           min={field.min}
           max={field.max}
@@ -812,45 +815,23 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
   const menuItems = schema.map((s) => ({ id: s.id, label: s.label }));
 
   return (
-    <div className="card settings-card">
-      <div className="card-header">
-        <span className="card-title">Settings</span>
-      </div>
-
-      {error && <div className="settings-error">{error}</div>}
-      {saved && (
-        <div className="settings-saved">
-          {saved === 'deferred'
-            ? 'Settings saved — the pi process restarts when the current turn ends.'
-            : 'Settings saved. Restarting…'}
-        </div>
-      )}
-
+    <div className="card page-split">
+      {error && <div className="alert danger">{error}</div>}
       {loading ? (
-        <div className="settings-loading">Loading settings…</div>
+        <div className="card"><div className="card-body">Loading settings…</div></div>
       ) : menuItems.length === 1 ? (
-        <div className="settings-empty">No settings available for your enabled extensions.</div>
+        <div className="card"><div className="card-body">No settings available for your enabled extensions.</div></div>
       ) : (
-        <div className="settings-layout">
-          <div className="settings-side">
-            {/* Mobile: the category list collapses to a native dropdown
-                (see styles.scss — .settings-menu-btn is hidden <=768px) */}
-            <select
-              className="settings-menu-select"
-              value={activeSection}
-              onChange={(e) => selectSection(e.target.value)}
-              aria-label="Settings category"
-            >
-              {menuItems.map((item) => (
-                <option key={item.id} value={item.id}>{item.label}</option>
-              ))}
-            </select>
-
-            <nav className="settings-menu" aria-label="Settings categories">
+        <>
+          {/* The category rail is aurora's .page-nav: a sticky column on wide
+              screens, a pill row (and a dropdown when it overflows) below 768px. */}
+          <aside className="page-split-side">
+            <nav className="page-nav" aria-label="Settings categories">
               {menuItems.map((item) => (
                 <button
                   key={item.id}
-                  className={`settings-menu-btn${activeSection === item.id ? ' active' : ''}`}
+                  type="button"
+                  className={`page-nav-item${activeSection === item.id ? ' is-active' : ''}`}
                   onClick={() => selectSection(item.id)}
                 >
                   {item.label}
@@ -858,16 +839,21 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
               ))}
             </nav>
 
-            {/* Save action sits inside the side menu: always in the same
-                place regardless of how far the form is scrolled */}
             {dirty && (
-              <button className="btn btn-primary settings-save-btn" onClick={handleSave} disabled={saving}>
+              <button className="btn btn-primary btn-block" onClick={handleSave} disabled={saving}>
                 {saving ? 'Saving…' : 'Save Settings'}
               </button>
             )}
-          </div>
+          </aside>
 
-          <div className="settings-content">
+          <div className="page-split-main">
+            {saved && (
+              <div className="alert success">
+                {saved === 'deferred'
+                  ? 'Settings saved — the pi process restarts when the current turn ends.'
+                  : 'Settings saved. Restarting…'}
+              </div>
+            )}
             {activeSection === 'personas' ? (
               <PersonasSettingsSection />
             ) : activeSection === 'skills' ? (
@@ -904,17 +890,15 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
                     );
                   }
                   return (
-                    <div key={section.id} className="settings-section">
-                      <div className="settings-section-head"><h3 className="settings-section-title">{section.label}</h3></div>
-                      <div className="settings-section-fields">
-                        {section.fields.map(renderField)}
-                      </div>
+                    <div key={section.id} className="form-section">
+                      <div className="form-section-head"><h3 className="form-section-title">{section.label}</h3></div>
+                      {section.fields.map(renderField)}
                     </div>
                   );
                 })
             )}
           </div>
-        </div>
+        </>
       )}
     </div>
   );

@@ -38,7 +38,7 @@ describe('ExtensionUiModal', () => {
         onRespond={cy.stub().as('respond')}
       />,
     );
-    cy.get('.modal-extension-ui input').should('have.attr', 'placeholder', 'https://…').type('http://x{enter}');
+    cy.get('.modal-extension-ui input').should('have.attr', 'placeholder', 'https://…').click().type('http://x{enter}');
     cy.get('@respond').should('have.been.calledWith', { value: 'http://x' });
   });
 
@@ -61,7 +61,7 @@ describe('ExtensionUiModal', () => {
         onRespond={cy.stub().as('respond')}
       />,
     );
-    cy.contains('.modal-extension-ui .settings-description', 'after 10s').should('exist');
+    cy.contains('.modal-extension-ui .field-hint', 'after 10s').should('exist');
     cy.get('.modal-extension-ui .modal-close').click();
     cy.get('@respond').should('have.been.calledWith', { cancelled: true });
   });

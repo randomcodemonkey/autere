@@ -167,29 +167,29 @@ describe('Edits feature', () => {
     // The Files tab is the default view — switch to the Changes tab
     cy.get('.edits-tabs').contains('Session Edits').click();
 
-    cy.get('.changes-files-list .files-row.files-file', { timeout: 10000 }).should('have.length', 2);
-    cy.get('.changes-files-list').should('contain', 'e2e-a.txt');
-    cy.get('.changes-files-list').should('contain', 'e2e-b.txt');
+    cy.get('.files-tree-list .files-row.files-file', { timeout: 10000 }).should('have.length', 2);
+    cy.get('.files-tree-list').should('contain', 'e2e-a.txt');
+    cy.get('.files-tree-list').should('contain', 'e2e-b.txt');
 
     // e2e-a has 2 surviving changes (created + modified), e2e-b has 1
-    cy.contains('.files-row.files-file', 'e2e-a.txt').find('.changes-file-count').should('have.text', '2');
-    cy.contains('.files-row.files-file', 'e2e-b.txt').find('.changes-file-count').should('have.text', '1');
+    cy.contains('.files-row.files-file', 'e2e-a.txt').find('.badge').should('have.text', '2');
+    cy.contains('.files-row.files-file', 'e2e-b.txt').find('.badge').should('have.text', '1');
 
     // Latest file (e2e-a) is pre-selected and its latest change auto-expanded
     cy.get('.files-row.files-file.selected').should('contain', 'e2e-a.txt');
-    cy.get('.changes-mod.selected', { timeout: 10000 }).should('have.length', 1);
-    cy.get('.changes-mod.selected').should('contain', 'goodbye a');
-    cy.get('.changes-mod.selected .changes-badge-modified').should('have.text', 'modified');
+    cy.get('.list-item.is-active', { timeout: 10000 }).should('have.length', 1);
+    cy.get('.list-item.is-active').should('contain', 'goodbye a');
+    cy.get('.list-item.is-active .badge.warning').should('have.text', 'modified');
 
-    cy.get('.changes-mod .changes-badge-created').should('have.length', 1);
-    cy.get('.changes-mod .changes-badge-modified').should('have.length', 1);
+    cy.get('.list .badge.success').should('have.length', 1);
+    cy.get('.list .badge.warning').should('have.length', 1);
 
     cy.contains('.files-row.files-file', 'e2e-b.txt').click();
-    cy.get('.changes-mod.selected', { timeout: 10000 }).should('contain', 'hello b');
+    cy.get('.list-item.is-active', { timeout: 10000 }).should('contain', 'hello b');
 
-    cy.get('.changes-search').type('e2e-a');
-    cy.get('.changes-files-list .files-row.files-file').should('have.length', 1);
-    cy.get('.changes-files-list').should('contain', 'e2e-a.txt');
+    cy.get('.toolbar .input').type('e2e-a');
+    cy.get('.files-tree-list .files-row.files-file').should('have.length', 1);
+    cy.get('.files-tree-list').should('contain', 'e2e-a.txt');
   });
 
   it('tracks agent-created file changes end to end', function () {
@@ -214,15 +214,15 @@ describe('Edits feature', () => {
       cy.get('.edits-tabs').contains('Session Edits').click();
       // Long retry window: provider hiccups make pi auto-retry the turn, and
       // the status badge briefly reads idle during retry gaps.
-      cy.get('.changes-files-list .files-row.files-file', { timeout: 120000 }).should('have.length', 2);
-      cy.get('.changes-files-list').should('contain', 'e2e-agent-a.txt');
-      cy.get('.changes-files-list').should('contain', 'e2e-agent-b.txt');
+      cy.get('.files-tree-list .files-row.files-file', { timeout: 120000 }).should('have.length', 2);
+      cy.get('.files-tree-list').should('contain', 'e2e-agent-a.txt');
+      cy.get('.files-tree-list').should('contain', 'e2e-agent-b.txt');
 
       cy.get('.files-row.files-file.selected').should('contain', 'e2e-agent-a.txt');
-      cy.get('.changes-mod.selected', { timeout: 10000 }).should('contain', 'gamma');
+      cy.get('.list-item.is-active', { timeout: 10000 }).should('contain', 'gamma');
 
       cy.contains('.files-row.files-file', 'e2e-agent-b.txt').click();
-      cy.get('.changes-mod.selected', { timeout: 10000 }).should('contain', 'beta');
+      cy.get('.list-item.is-active', { timeout: 10000 }).should('contain', 'beta');
     });
   });
 });

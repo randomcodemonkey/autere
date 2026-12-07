@@ -203,17 +203,28 @@ function toPublic(name: string): PublicUser {
 
 // ── UI theme (per user, self-service) ──
 
-export const THEMES = ['midnight', 'gray', 'light', 'evergreen'] as const;
+export const THEMES = ['night', 'dusk', 'day', 'dawn'] as const;
+
+// Themes earlier versions stored, mapped onto the aurora theme each became.
+const LEGACY_THEMES: Record<string, string> = {
+  midnight: 'night',
+  gray: 'dusk',
+  light: 'day',
+  evergreen: 'dawn',
+};
+
+const canonicalTheme = (theme: string) => LEGACY_THEMES[theme] ?? theme;
 
 export function getUserTheme(user: string): string {
-  return registry[user]?.theme ?? 'midnight';
+  return canonicalTheme(registry[user]?.theme ?? 'night');
 }
 
 export function setUserTheme(username: string, theme: string): string | null {
   const entry = registry[username];
   if (!entry) return 'User not found';
-  if (!(THEMES as readonly string[]).includes(theme)) return 'Unknown theme';
-  entry.theme = theme;
+  const next = canonicalTheme(theme);
+  if (!(THEMES as readonly string[]).includes(next)) return 'Unknown theme';
+  entry.theme = next;
   saveRegistry();
   return null;
 }

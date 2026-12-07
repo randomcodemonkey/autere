@@ -1,6 +1,4 @@
 import React from 'react';
-import { useCardState } from '../hooks/useCardState';
-import { PersonaSection } from './Personas';
 import { ExtensionsCard } from './ExtensionsCard';
 import { UsageCard } from './UsageCard';
 import type { AvailableModel, ExtensionInfo, SessionStats } from '../types';
@@ -15,8 +13,6 @@ interface AgentCardProps {
   /** Active model's provider — Usage card shows AIC for copilot providers */
   modelProvider?: string | null;
   extensions: ExtensionInfo[];
-  /** Persona bound to the active session */
-  persona: { id: string; name: string } | null | undefined;
   /** Compact-context action + aborts — all shown in the Usage card */
   onCompact?: () => void;
   compactDisabled?: boolean;
@@ -28,31 +24,23 @@ interface AgentCardProps {
 }
 
 /**
- * "Agent" card: groups the Model, Extensions and Usage sections
- * into a single card. Each section keeps its own collapse toggle; the
- * Agent header collapses the whole group. Sections render as flat
- * sub-blocks separated by hairlines (see .agent-card styles).
+ * "Agent" card: groups the Usage and Extensions sections into a single card,
+ * rendered as flat sub-blocks separated by hairlines (see the .agent-card
+ * styles). The persona picker lives in the chrome context actions.
  */
 export const AgentCard: React.FC<AgentCardProps> = ({
   messageCount, requestCount, stats,
   modelProvider,
   extensions,
-  persona,
   onCompact, compactDisabled, compacting,
   onAbort, onAbortCompaction, isStreaming,
 }) => {
-  const { collapsed, toggle } = useCardState('agent');
-
   return (
-    <div className={`card agent-card${collapsed ? ' collapsed' : ''}`}>
-      <div className="card-header" onClick={toggle}>
+    <div className="card agent-card">
+      <div className="card-header">
         <div className="card-title">Agent</div>
-        <button className="card-toggle" title={collapsed ? 'Expand' : 'Collapse'}>
-          {collapsed ? '▸' : '▾'}
-        </button>
       </div>
 
-      <PersonaSection persona={persona} />
       <UsageCard messageCount={messageCount} requestCount={requestCount} stats={stats} modelProvider={modelProvider} onCompact={onCompact} compactDisabled={compactDisabled} compacting={compacting} onAbort={onAbort} onAbortCompaction={onAbortCompaction} isStreaming={isStreaming} />
       <ExtensionsCard extensions={extensions} />
     </div>

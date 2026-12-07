@@ -1,5 +1,4 @@
 import React, { useState } from 'react';
-import { useCardState } from '../hooks/useCardState';
 import type { SessionStats } from '../types';
 
 function formatNumber(n: number): string {
@@ -25,7 +24,6 @@ interface UsageCardProps {
 }
 
 export const UsageCard: React.FC<UsageCardProps> = ({ messageCount, requestCount, stats, modelProvider, onCompact, compactDisabled, compacting, onAbort, onAbortCompaction, isStreaming }) => {
-  const { collapsed, toggle } = useCardState('usage');
   // GitHub Copilot: pi's $ cost is the list-price estimate — copilot billing
   // is AI Credits (1 credit = $0.01), so show credits (AIC) instead of $.
   const isCopilotProvider = (modelProvider || '').toLowerCase().includes('copilot');
@@ -41,30 +39,22 @@ export const UsageCard: React.FC<UsageCardProps> = ({ messageCount, requestCount
     : (stats.contextUsage?.percent || 0);
 
   return (
-    <div className={`card${collapsed ? ' collapsed' : ''}`}>
-      <div className="card-header" onClick={toggle}>
+    <div className="card">
+      <div className="card-header">
         <div className="card-title">Usage (session)</div>
-        {collapsed && ctxWindow > 0 && (
-          <div className="usage-header-bar" title={`Context ${Math.round(ctxPct)}%`}>
-            <div className="usage-header-bar-fill" style={{ width: `${ctxPct}%` }} />
-          </div>
-        )}
-        <button className="card-toggle" title={collapsed ? 'Expand' : 'Collapse'}>
-          {collapsed ? '▸' : '▾'}
-        </button>
       </div>
       <div className="usage-grid">
         <div>
           <div className="stat-label">Messages</div>
-          <div className="stat-value-compact">{messageCount}</div>
+          <div className="stat-value--compact">{messageCount}</div>
         </div>
         <div>
           <div className="stat-label">Requests</div>
-          <div className="stat-value-compact">{requestCount}</div>
+          <div className="stat-value--compact">{requestCount}</div>
         </div>
         <div>
           <div className="stat-label">Input Tokens</div>
-          <div className="stat-value-compact" title={`plus ${formatNumber(stats.tokens.cacheRead || 0)} cache-read tokens`}>
+          <div className="stat-value--compact" title={`plus ${formatNumber(stats.tokens.cacheRead || 0)} cache-read tokens`}>
             {formatNumber(stats.tokens.input)}
           </div>
           {stats.tokens.input > 0 && (
@@ -73,7 +63,7 @@ export const UsageCard: React.FC<UsageCardProps> = ({ messageCount, requestCount
         </div>
         <div>
           <div className="stat-label">Output Tokens</div>
-          <div className="stat-value-compact">{formatNumber(stats.tokens.output)}</div>
+          <div className="stat-value--compact">{formatNumber(stats.tokens.output)}</div>
         </div>
         <div>
           <div className="stat-label">
@@ -87,7 +77,7 @@ export const UsageCard: React.FC<UsageCardProps> = ({ messageCount, requestCount
                   title="GitHub Copilot AI Credits — 1 credit = $0.01, converted from the estimated cost. Not the official GitHub billing total (see the Copilot Credit Usage extension for that)."
                   onClick={(e) => { e.stopPropagation(); setShowCostInfo((v) => !v); }}
                   onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); setShowCostInfo((v) => !v); } }}
-                >ⓘ</span>
+                ><i className="fa-solid fa-circle-info" aria-hidden="true" /></span>
               </>
             ) : (
               <>
@@ -99,11 +89,11 @@ export const UsageCard: React.FC<UsageCardProps> = ({ messageCount, requestCount
               title="Estimated at configurable list-price rates (Settings → Usage), computed from token counts. Not an actual bill — free-tier routing may cost nothing."
               onClick={(e) => { e.stopPropagation(); setShowCostInfo((v) => !v); }}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.stopPropagation(); setShowCostInfo((v) => !v); } }}
-            >ⓘ</span>
+            ><i className="fa-solid fa-circle-info" aria-hidden="true" /></span>
               </>
             )}
           </div>
-          <div className="stat-value-compact">
+          <div className="stat-value--compact">
             {isCopilotProvider ? `${(stats.cost / 0.01).toLocaleString(undefined, { maximumFractionDigits: 0 })} AIC` : `$${stats.cost.toFixed(2)}`}
           </div>
           {showCostInfo && (
@@ -129,25 +119,25 @@ export const UsageCard: React.FC<UsageCardProps> = ({ messageCount, requestCount
       {(onCompact || (compacting && onAbortCompaction)) && (
         <div className="usage-compact-row">
           {onCompact && (
-            <button className="btn btn-compact" onClick={onCompact} disabled={compactDisabled}>
-              {compacting ? '⏳ Compacting…' : '🗜 Compact Context'}
+            <button className="btn btn-info" onClick={onCompact} disabled={compactDisabled}>
+              <>{compacting ? <i className="fa-solid fa-hourglass-half" aria-hidden="true" /> : <i className="fa-solid fa-compress" aria-hidden="true" />} {compacting ? 'Compacting…' : 'Compact Context'}</>
             </button>
           )}
           {compacting && onAbortCompaction && (
             <button
-              className="btn btn-abort session-abort-compaction"
+              className="btn btn-warning session-abort-compaction"
               onClick={() => { if (window.confirm('Abort the compaction? Progress is discarded; the session stays as it was.')) onAbortCompaction(); }}
             >
-              ⏹ Abort Compaction
+              <i className="fa-solid fa-circle-stop" aria-hidden="true" /> Abort Compaction
             </button>
           )}
           {onAbort && (
             <button
-              className="btn btn-abort"
+              className="btn btn-warning"
               style={{ display: isStreaming ? 'block' : 'none' }}
               onClick={onAbort}
             >
-              ⏹ Abort Operation
+              <i className="fa-solid fa-circle-stop" aria-hidden="true" /> Abort Operation
             </button>
           )}
         </div>

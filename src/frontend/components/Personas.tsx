@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Modal } from './Modal';
-import { useCardState } from '../hooks/useCardState';
 import { API } from '../api-paths';
 import { apiJSON, apiSend } from '../api';
 import type { Persona } from '../types';
@@ -34,45 +33,63 @@ function usePersonas() {
 }
 
 /**
- * Agent card section: shows the current session's persona and allows
- * changing it for the ACTIVE session. Changing PUTs the session/persona —
- * the backend rebinds and broadcasts status; the extension injects the
- * new persona into the LLM context on the next call.
+ * Header control: the persona bound to the active session, as a dropdown that
+ * rebinds it in place. Changing PUTs session/persona - the backend rebinds and
+ * broadcasts status; the extension injects the new persona into the session's
+ * context on the next call.
  */
-export const PersonaSection: React.FC<{ persona: { id: string; name: string } | null | undefined }> = ({ persona }) => {
-  const { collapsed, toggle } = useCardState('persona');
+export const PersonaMenu: React.FC<{
+  persona: { id: string; name: string } | null | undefined;
+  onChange?: (persona: { id: string; name: string } | null) => void;
+}> = ({ persona, onChange }) => {
   const { personas } = usePersonas();
   const [changing, setChanging] = useState(false);
 
   const change = useCallback(async (id: string) => {
+    if (changing) return;
     setChanging(true);
-    try { await apiSend(API.session.persona, 'PUT', { personaId: id || null }); } catch {}
+    try {
+      const reply = await apiSend<{ persona?: { id: string; name: string } | null }>(
+        API.session.persona, 'PUT', { personaId: id || null },
+      );
+      onChange?.(reply?.persona ?? (id ? { id, name: personas.find((p) => p.id === id)?.name ?? id } : null));
+    } catch { /* the select keeps the old persona; the next status event corrects it */ }
     setChanging(false);
-  }, []);
+  }, [changing, onChange, personas]);
 
   return (
-    <div className={`card${collapsed ? ' collapsed' : ''}`}>
-      <div className="card-header" onClick={toggle}>
-        <div className="card-title">Persona</div>
-        <button className="card-toggle" title={collapsed ? 'Expand' : 'Collapse'}>
-          {collapsed ? '▸' : '▾'}
-        </button>
-      </div>
-      <div className="persona-agent-body">
-        <select
-          className="settings-input"
-          value={persona?.id || ''}
-          disabled={changing}
-          onChange={(e) => change(e.target.value)}
+    <div className="dropdown">
+      <button
+        type="button"
+        className="btn btn-sm dropdown-toggle"
+        data-dropdown-toggle
+        aria-expanded="false"
+        aria-haspopup="true"
+        title="Persona of this session"
+        disabled={changing}
+      >
+        <i className="fa-solid fa-user-tie" aria-hidden="true" />
+        <span className="truncate">{persona?.name ?? 'No persona'}</span>
+      </button>
+      <div className="dropdown-menu">
+        <span className="dropdown-label">Persona</span>
+        <button
+          type="button"
+          className={`dropdown-item${persona ? '' : ' is-active'}`}
+          onClick={() => change('')}
         >
-          <option value="">No persona</option>
-          {personas.map((p) => (
-            <option key={p.id} value={p.id}>{p.name}</option>
-          ))}
-        </select>
-        <div className="settings-description">
-          {persona ? `Active: ${persona.name} — injected into this session's context` : 'Active: none'}
-        </div>
+          No persona
+        </button>
+        {personas.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            className={`dropdown-item${p.id === persona?.id ? ' is-active' : ''}`}
+            onClick={() => change(p.id)}
+          >
+            {p.name}
+          </button>
+        ))}
       </div>
     </div>
   );
@@ -193,23 +210,23 @@ export const PersonasSettingsSection: React.FC = () => {
   }, [details, detailsPrompt, reload]);
 
   return (
-    <div className="settings-section">
-      <div className="settings-section-head">
-        <h3 className="settings-section-title">Personas</h3>
-        <button type="button" className="btn btn-primary btn-row persona-new-btn" onClick={openCreate}>New Persona</button>
+    <div className="form-section">
+      <div className="form-section-head">
+        <h3 className="form-section-title">Personas</h3>
+        <button type="button" className="btn btn-primary btn persona-new-btn" onClick={openCreate}>New Persona</button>
       </div>
-      <div className="settings-field">
-        <label className="settings-label">Global system prompt</label>
-        <div className="settings-description">Applies to all sessions — concatenated to the end of the active persona's prompt (one injection). Saved to the env the same way as a persona — picked up on each session's next turn.</div>
+      <div className="field">
+        <label className="field-label">Global system prompt</label>
+        <div className="field-hint">Applies to all sessions — concatenated to the end of the active persona's prompt (one injection). Saved to the env the same way as a persona — picked up on each session's next turn.</div>
         <textarea
-          className="settings-input global-prompt-input"
+          className="input global-prompt-input"
           rows={5}
           value={globalPrompt}
           placeholder="Injected into EVERY session's system prompt before the active persona…"
           spellCheck={false}
           onChange={(e) => { setGlobalPrompt(e.target.value); setGlobalDirty(true); }}
         />
-        <div className="btn-group">
+        <div className="btn-group btn-group--vertical">
           <button className="btn btn-primary" onClick={saveGlobal} disabled={!globalDirty || globalSaving}>
             {globalSaving ? 'Saving…' : 'Save Global Prompt'}
           </button>
@@ -218,7 +235,7 @@ export const PersonasSettingsSection: React.FC = () => {
       </div>
 
       {personas.length === 0 ? (
-        <div className="settings-description">No personas yet — create one to give your agent a standing role and select it when creating a session.</div>
+        <div className="field-hint">No personas yet — create one to give your agent a standing role and select it when creating a session.</div>
       ) : (
         <div className="persona-list">
           {personas.map((p) => (
@@ -227,8 +244,8 @@ export const PersonasSettingsSection: React.FC = () => {
                 <span className="persona-name">{p.name}</span>
                 {p.description && <span className="persona-description">{p.description}</span>}
               </div>
-              <button className="btn btn-default btn-row persona-item-btn" onClick={() => openDetails(p)}>Details</button>
-              <button className="btn btn-danger btn-row persona-item-btn" onClick={() => remove(p.id)}>Delete</button>
+              <button className="btn btn-ghost btn persona-item-btn" onClick={() => openDetails(p)}>Details</button>
+              <button className="btn btn-danger btn persona-item-btn" onClick={() => remove(p.id)}>Delete</button>
             </div>
           ))}
         </div>
@@ -241,22 +258,22 @@ export const PersonasSettingsSection: React.FC = () => {
         <Modal open onClose={() => setCreating(false)} className="modal-persona">
         <div className="modal-header">
           <h3>New Persona</h3>
-          <button className="modal-close" onClick={() => setCreating(false)}>✕</button>
+          <button className="modal-close" onClick={() => setCreating(false)}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         </div>
         <div className="modal-body">
           {error && <div className="settings-error">{error}</div>}
-          <div className="settings-field">
-            <label className="settings-label">Name</label>
-            <input className="settings-input" value={name} maxLength={80} placeholder="e.g. Code Reviewer" onChange={(e) => setName(e.target.value)} />
+          <div className="field">
+            <label className="field-label">Name</label>
+            <input className="input" value={name} maxLength={80} placeholder="e.g. Code Reviewer" onChange={(e) => setName(e.target.value)} />
           </div>
-          <div className="settings-field">
-            <label className="settings-label">Short description</label>
-            <input className="settings-input" value={description} maxLength={200} placeholder="Shown in the persona list" onChange={(e) => setDescription(e.target.value)} />
+          <div className="field">
+            <label className="field-label">Short description</label>
+            <input className="input" value={description} maxLength={200} placeholder="Shown in the persona list" onChange={(e) => setDescription(e.target.value)} />
           </div>
-          <div className="settings-field">
-            <label className="settings-label">Prompt</label>
+          <div className="field">
+            <label className="field-label">Prompt</label>
             <textarea
-              className="settings-input"
+              className="input"
               rows={8}
               value={prompt}
               placeholder="Describe the persona — its role, tone and behavior…"
@@ -265,14 +282,14 @@ export const PersonasSettingsSection: React.FC = () => {
             />
             {prompt.trim().length > 0 && (
               <div className="persona-generate-row">
-                <button className="btn btn-default" onClick={generate} disabled={generating}>
-                  {generating ? '⏳ Generating…' : '✨ Generate prompt'}
+                <button className="btn btn-ghost" onClick={generate} disabled={generating}>
+                  {generating ? <><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> Generating…</> : <><i className="fa-solid fa-wand-magic-sparkles" aria-hidden="true" /> Generate prompt</>}
                 </button>
-                <span className="settings-description">Uses the given text and generates a prompt from it with the current session's model.</span>
+                <span className="field-hint">Uses the given text and generates a prompt from it with the current session's model.</span>
               </div>
             )}
           </div>
-          <div className="btn-group">
+          <div className="btn-group btn-group--vertical">
             <button className="btn btn-primary" onClick={save} disabled={saving}>{saving ? 'Saving…' : 'Create Persona'}</button>
             <button className="btn" onClick={() => setCreating(false)}>Cancel</button>
           </div>
@@ -284,13 +301,13 @@ export const PersonasSettingsSection: React.FC = () => {
       <Modal open onClose={() => setDetails(null)} className="modal-persona">
         <div className="modal-header">
           <h3>{details?.name}</h3>
-          <button className="modal-close" onClick={() => setDetails(null)}>✕</button>
+          <button className="modal-close" onClick={() => setDetails(null)}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         </div>
         <div className="modal-body">
           {error && <div className="settings-error">{error}</div>}
           {details?.description && <div className="persona-description persona-details-description">{details.description}</div>}
           <textarea
-            className="settings-input persona-details-prompt"
+            className="input persona-details-prompt"
             rows={8}
             value={detailsPrompt}
             placeholder="Persona prompt…"
@@ -299,13 +316,13 @@ export const PersonasSettingsSection: React.FC = () => {
           />
           {detailsPrompt.trim().length > 0 && (
             <div className="persona-generate-row">
-              <button className="btn btn-default" onClick={regenerateDetails} disabled={generating}>
-                {generating ? '⏳ Generating…' : '✨ Regenerate prompt'}
+              <button className="btn btn-ghost" onClick={regenerateDetails} disabled={generating}>
+                {generating ? <><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> Generating…</> : <><i className="fa-solid fa-wand-magic-sparkles" aria-hidden="true" /> Regenerate prompt</>}
               </button>
-              <span className="settings-description">Uses the current text and generates a prompt from it with the current session's model.</span>
+              <span className="field-hint">Uses the current text and generates a prompt from it with the current session's model.</span>
             </div>
           )}
-          <div className="btn-group">
+          <div className="btn-group btn-group--vertical">
             <button
               className="btn btn-primary"
               onClick={saveDetails}

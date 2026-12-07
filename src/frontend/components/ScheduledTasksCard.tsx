@@ -8,6 +8,7 @@ import type { ScheduledTask, TaskRunRecord, TaskRunLog } from '../types';
 import { canRunTaskScripts } from '../../shared/tasks';
 import { apiJSON, apiSend } from '../api';
 import { SessionPeerPicker } from './SessionModal';
+import { Caret } from './Caret';
 
 interface TaskModelOption {
   provider: string;
@@ -278,46 +279,46 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
         <div className="card-header">
           <span className="card-title">{form.id ? 'Edit Scheduled Task' : 'New Scheduled Task'}</span>
         </div>
-        {error && <div className="scheduled-error">{error}</div>}
+        {error && <div className="alert danger">{error}</div>}
         <div className="scheduled-form">
-          <div className="settings-field">
-            <label className="settings-label">Name</label>
+          <div className="field">
+            <label className="field-label">Name</label>
             <input
-              className="settings-input scheduled-input-name"
+              className="input scheduled-input-name"
               value={form.name}
               placeholder="e.g. Daily report"
               onChange={(e) => setForm({ ...form, name: e.target.value })}
             />
           </div>
-          <div className="settings-field">
-            <label className="settings-label">Schedule (cron)</label>
+          <div className="field">
+            <label className="field-label">Schedule (cron)</label>
             <input
-              className="settings-input scheduled-input-schedule"
+              className="input scheduled-input-schedule"
               value={form.schedule}
               placeholder="*/15 * * * *"
               onChange={(e) => setForm({ ...form, schedule: e.target.value })}
             />
             {cronErrFor
-              ? <div className="settings-description scheduled-cron-error">Invalid: {cronErrFor}</div>
-              : <div className="settings-description">{describeCron(form.schedule.trim())}</div>}
+              ? <div className="field-hint scheduled-cron-error">Invalid: {cronErrFor}</div>
+              : <div className="field-hint">{describeCron(form.schedule.trim())}</div>}
           </div>
-          <div className="settings-field">
-            <label className="settings-label">Prompt</label>
+          <div className="field">
+            <label className="field-label">Prompt</label>
             <textarea
-              className="settings-input scheduled-input-prompt"
+              className="input scheduled-input-prompt"
               rows={4}
               value={form.prompt}
               placeholder="Prompt sent to the pi agent on every run"
               onChange={(e) => setForm({ ...form, prompt: e.target.value })}
             />
           </div>
-          <div className="settings-field">
-            <label className="settings-label">Model</label>
-            <div className="settings-description">
+          <div className="field">
+            <label className="field-label">Model</label>
+            <div className="field-hint">
               Model used for this task's runs. When unset, your pi default model applies.
             </div>
             <select
-              className="settings-input scheduled-input-model"
+              className="select scheduled-input-model"
               value={form.model}
               onChange={(e) => setForm({ ...form, model: e.target.value })}
             >
@@ -329,9 +330,9 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
               ))}
             </select>
           </div>
-          <div className="settings-field">
-            <label className="settings-label">Allowed sessions</label>
-            <div className="settings-description">
+          <div className="field">
+            <label className="field-label">Allowed sessions</label>
+            <div className="field-hint">
               Sessions this task's runs may message, e.g. a well-known report session.
               Runs can always reach the session that created the task; these are extra grants.
             </div>
@@ -347,20 +348,20 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
             />
           </div>
           {canUseScripts && <>
-            <div className="settings-field">
-              <label className="settings-label">Seed script (optional)</label>
+            <div className="field">
+              <label className="field-label">Seed script (optional)</label>
               <textarea
-                className="settings-input scheduled-input-seed"
+                className="input scheduled-input-seed"
                 rows={3}
                 value={form.seedScript}
                 placeholder={'Shell script — stdout is appended to the prompt\ne.g. cat ~/notes/today.md'}
                 onChange={(e) => setForm({ ...form, seedScript: e.target.value })}
               />
             </div>
-            <div className="settings-field">
-              <label className="settings-label">Result script (optional)</label>
+            <div className="field">
+              <label className="field-label">Result script (optional)</label>
               <textarea
-                className="settings-input scheduled-input-result"
+                className="input scheduled-input-result"
                 rows={3}
                 value={form.resultScript}
                 placeholder={'Shell script — receives the agent result on stdin\ne.g. tee ~/reports/last-result.txt'}
@@ -368,24 +369,24 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
               />
             </div>
           </>}
-          <div className="settings-field">
-            <label className="settings-label">Workdirs (optional)</label>
+          <div className="field">
+            <label className="field-label">Workdirs (optional)</label>
             <SortableList
               items={form.workdirs}
               onChange={(items) => setForm({ ...form, workdirs: items })}
               placeholder="/home/autere/code/… (or relative to $HOME)"
               addLabel="Add workdir"
             />
-            <div className="settings-description">
+            <div className="field-hint">
               When set, runs are sandboxed (even if sandboxing is off) with these
               directories mounted. The first path is used as the working directory.
               Empty: runs inherit the creating session's environment.
             </div>
           </div>
-          <div className="settings-field">
-            <div className="settings-field-header">
-              <label className="settings-label">Save task sessions</label>
-              <label className="settings-toggle">
+          <div className="field">
+            <div className="field-row">
+              <label className="field-label">Save task sessions</label>
+              <label className="toggle">
                 <input
                   type="checkbox"
                   className="scheduled-input-savesession"
@@ -393,18 +394,18 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
                   disabled={form.saveLastSession}
                   onChange={(e) => setForm({ ...form, saveSession: e.target.checked })}
                 />
-                <span className="settings-toggle-slider" />
+                <span className="toggle-slider" />
               </label>
             </div>
-            <div className="settings-description">
+            <div className="field-hint">
               Keep a run's session after the run finishes. Off (default): the session is
               deleted for good once the run completes — the run log stays under Runs.
             </div>
           </div>
-          <div className="settings-field">
-            <div className="settings-field-header">
-              <label className="settings-label">Save last task session</label>
-              <label className="settings-toggle">
+          <div className="field">
+            <div className="field-row">
+              <label className="field-label">Save last task session</label>
+              <label className="toggle">
                 <input
                   type="checkbox"
                   className="scheduled-input-savelast"
@@ -412,62 +413,62 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
                   disabled={form.saveSession}
                   onChange={(e) => setForm({ ...form, saveLastSession: e.target.checked })}
                 />
-                <span className="settings-toggle-slider" />
+                <span className="toggle-slider" />
               </label>
             </div>
-            <div className="settings-description">
+            <div className="field-hint">
               Keep only the most recent run's session: when a run starts, older run
               sessions of this task are deleted; the running one is kept until the next
               run replaces it. Not available with Save task sessions.
             </div>
           </div>
-          <div className="settings-field">
-            <div className="settings-field-header">
-              <label className="settings-label">Reuse session</label>
-              <label className="settings-toggle">
+          <div className="field">
+            <div className="field-row">
+              <label className="field-label">Reuse session</label>
+              <label className="toggle">
                 <input
                   type="checkbox"
                   className="scheduled-input-reuse"
                   checked={form.reuseSession}
                   onChange={(e) => setForm({ ...form, reuseSession: e.target.checked, clearSession: e.target.checked ? form.clearSession : false })}
                 />
-                <span className="settings-toggle-slider" />
+                <span className="toggle-slider" />
               </label>
             </div>
-            <div className="settings-description">
+            <div className="field-hint">
               Run on the same session every time instead of a fresh one per run.
             </div>
             {form.reuseSession && (
-              <div className="settings-field-header scheduled-clear-row">
-                <label className="settings-label">Clear session before each run</label>
-                <label className="settings-toggle">
+              <div className="field-row scheduled-clear-row">
+                <label className="field-label">Clear session before each run</label>
+                <label className="toggle">
                   <input
                     type="checkbox"
                     className="scheduled-input-clear"
                     checked={form.clearSession}
                     onChange={(e) => setForm({ ...form, clearSession: e.target.checked })}
                   />
-                  <span className="settings-toggle-slider" />
+                  <span className="toggle-slider" />
                 </label>
               </div>
             )}
             {form.reuseSession && form.clearSession && (
-              <div className="settings-description">
+              <div className="field-hint">
                 The session id and name stay, but previous context is wiped before every run.
               </div>
             )}
           </div>
-          <div className="settings-field">
-            <div className="settings-field-header">
-              <label className="settings-label">Enabled</label>
-              <label className="settings-toggle">
+          <div className="field">
+            <div className="field-row">
+              <label className="field-label">Enabled</label>
+              <label className="toggle">
                 <input
                   type="checkbox"
                   className="scheduled-input-enabled"
                   checked={form.enabled}
                   onChange={(e) => setForm({ ...form, enabled: e.target.checked })}
                 />
-                <span className="settings-toggle-slider" />
+                <span className="toggle-slider" />
               </label>
             </div>
           </div>
@@ -509,14 +510,14 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
           <option value="name">Sort: name</option>
           <option value="created">Sort: created</option>
         </select>
-        <button className="btn btn-w-auto scheduled-cleanup-btn" title="Delete all one-off tasks older than 1 day" onClick={handleCleanupOneOffs}>
+        <button className="btn scheduled-cleanup-btn" title="Delete all one-off tasks older than 1 day" onClick={handleCleanupOneOffs}>
           Delete old one-offs
         </button>
       </div>
 
       {/* Hide during the initial load — SSE isn't up yet but the fetch works */}
-      {!sseConnected && !loading && <div className="settings-error">Not connected to the backend.</div>}
-      {error && <div className="scheduled-error">{error}</div>}
+      {!sseConnected && !loading && <div className="alert warning">Not connected to the backend.</div>}
+      {error && <div className="alert danger">{error}</div>}
 
       {loading ? (
         <div className="scheduled-loading">Loading scheduled tasks…</div>
@@ -572,7 +573,7 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
                   </td>
                   <td data-label="Actions" className="data-table-actions">
                     <button
-                      className="btn btn-row scheduled-run-btn"
+                      className="btn btn scheduled-run-btn"
                       disabled={isRunning}
                       title={isRunning ? 'Run in progress' : 'Run now'}
                       onClick={() => handleRunNow(task)}
@@ -580,13 +581,13 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
                       {isRunning ? 'Running…' : 'Run now'}
                     </button>
                     <button
-                      className="btn btn-row scheduled-toggle-runs-btn"
+                      className="btn btn scheduled-toggle-runs-btn"
                       onClick={() => setExpandedTaskId(expanded ? null : task.id)}
                     >
-                      Runs {expanded ? '▾' : '▸'}
+                      Runs <Caret open={!!expanded} />
                     </button>
-                    <button className="btn btn-row scheduled-edit-btn" onClick={() => handleEdit(task)}>Edit</button>
-                    <button className="btn btn-danger btn-row scheduled-delete-btn" onClick={() => handleDelete(task)}>Delete</button>
+                    <button className="btn btn scheduled-edit-btn" onClick={() => handleEdit(task)}>Edit</button>
+                    <button className="btn btn-danger btn scheduled-delete-btn" onClick={() => handleDelete(task)}>Delete</button>
                   </td>
                 </tr>
                 {expanded && (
@@ -610,13 +611,13 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
                               <tr key={rec.runId} className="scheduled-run-row">
                                 <td data-label="Status">
                                   <span className={`sched-run-status sched-run-${rec.status}`}>
-                                    {rec.status === 'running' ? '● running' : rec.status}
+                                    {rec.status === 'running' ? <><i className="fa-solid fa-circle" aria-hidden="true" /> running</> : rec.status}
                                   </span>
                                 </td>
                                 <td data-label="Started"><span className="sched-run-time">{formatTime(rec.startedAt)}</span></td>
                                 <td data-label="Trigger"><span className="sched-run-trigger">{rec.trigger}</span></td>
                                 <td data-label="Duration"><span className="sched-run-duration">{formatRunDuration(rec)}</span></td>
-                                <td data-label="Log"><button className="btn btn-row sched-run-log-btn" onClick={() => handleViewLog(rec)}>Log</button></td>
+                                <td data-label="Log"><button className="btn btn sched-run-log-btn" onClick={() => handleViewLog(rec)}>Log</button></td>
                               </tr>
                             ))}
                           </DataTable>
@@ -636,7 +637,7 @@ export const ScheduledTasksCard: React.FC<ScheduledTasksCardProps> = ({ sseConne
           <>
             <div className="modal-header">
               <h3>Run log — {viewLog.taskName}</h3>
-              <button className="modal-close" onClick={() => setViewLog(null)}>✕</button>
+              <button className="modal-close" onClick={() => setViewLog(null)}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
             </div>
             <div className="modal-body sched-log-body">
               <div className="sched-log-meta">

@@ -14,7 +14,7 @@ describe('PendingMessagesModal', () => {
 
   it('says so when nothing is queued', () => {
     cy.mount(<PendingMessagesModal steer={[]} followUp={[]} onClose={cy.stub()} onCancel={cy.stub()} onSave={cy.stub()} />);
-    cy.contains('.settings-empty', 'Nothing is queued').should('exist');
+    cy.contains('.alert.info', 'Nothing is queued').should('exist');
   });
 
   it('cancels a queued message by its original text', () => {
@@ -50,6 +50,6 @@ describe('PendingMessagesModal', () => {
       />,
     );
     cy.contains('.pending-message button', 'Cancel').click();
-    cy.contains('.settings-error', 'already processed').should('exist');
+    cy.contains('.alert.danger', 'already processed').should('exist');
   });
 });

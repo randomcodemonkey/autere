@@ -27,7 +27,6 @@ function mountCard(props: Partial<Parameters<typeof StatusCard>[0]> = {}) {
       activeModelId={null}
       onModelsFetched={cy.stub()}
       username="admin"
-      persona={null}
       userRole="admin"
       restarting={false}
       restartingBackend={false}
@@ -103,8 +102,7 @@ describe('StatusCard', () => {
         onModelsFetched={cy.stub()}
         username={null}
         userRole={null}
-        persona={null}
-        restarting={false}
+          restarting={false}
         restartingBackend={false}
         onRestart={cy.stub()}
         onRestartBackend={cy.stub()}
@@ -116,8 +114,8 @@ describe('StatusCard', () => {
   });
 });
 
-describe('StatusCard collapse', () => {
-  function mountForCollapse() {
+describe('StatusCard without collapse', () => {
+  function mountCards() {
     cy.stub(window, 'fetch').callsFake(() =>
       Promise.resolve(new Response(JSON.stringify({ success: true, data: [] }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as any
     );
@@ -132,7 +130,6 @@ describe('StatusCard collapse', () => {
         activeModelId={null}
         onModelsFetched={() => {}}
         username="admin"
-      persona={null}
         userRole="admin"
         restarting={false}
         restartingBackend={false}
@@ -143,10 +140,12 @@ describe('StatusCard collapse', () => {
     );
   }
 
-  
-  it('system card collapses and expands on header click', () => {
-    mountForCollapse();
-    cy.get('.status-card-system .card-header').click();
-    cy.get('.status-card-system').should('have.class', 'collapsed');
+  it('neither card has a collapse toggle', () => {
+    mountCards();
+    cy.get('.card-caret').should('not.exist');
+    cy.get('.agent-card').click();
+    cy.get('.agent-card').should('not.have.class', 'collapsed');
+    cy.get('.status-card-system').click();
+    cy.get('.status-card-system').should('not.have.class', 'collapsed');
   });
 });

@@ -26,6 +26,7 @@ import { isPiImagesInstalled } from './image-models.js';
 import { matchModelMap, parseProviderList } from '../shared/format.js';
 import { log } from './logger.js';
 import { writePrivateFile } from './private-file.js';
+import { SESSION_TAB_LIMIT_DEFAULT, SESSION_TAB_LIMIT_MAX, SESSION_TAB_LIMIT_MIN } from '../shared/settings.js';
 import type { SettingSection } from '../shared/settings.js';
 
 interface UserSettings {
@@ -115,12 +116,14 @@ export function getUserSetting(user: string, key: string, defaultValue?: any): a
 
 // ── Get all user settings (merged with defaults) ──
 
-const DEFAULT_SESSION_TAB_LIMIT = 8;
+const DEFAULT_SESSION_TAB_LIMIT = SESSION_TAB_LIMIT_DEFAULT;
 
 function normalizeSessionTabLimit(value: unknown): number {
   const parsed = typeof value === 'number' ? value
     : typeof value === 'string' && value.trim() ? Number(value) : NaN;
-  return Number.isFinite(parsed) ? Math.max(1, Math.min(20, Math.floor(parsed))) : DEFAULT_SESSION_TAB_LIMIT;
+  return Number.isFinite(parsed)
+    ? Math.max(SESSION_TAB_LIMIT_MIN, Math.min(SESSION_TAB_LIMIT_MAX, Math.floor(parsed)))
+    : DEFAULT_SESSION_TAB_LIMIT;
 }
 
 export function getAllUserSettings(user: string): UserSettings {
@@ -1154,11 +1157,11 @@ export async function getUserSettingsSchema(user: string, imageModelOptions: { v
     fields: [
       {
         key: 'sessionTabLimit',
-        label: 'Session tabs shown',
+        label: 'Sessions in the sidebar',
         type: 'number',
-        min: 1,
-        max: 20,
-        description: 'Maximum sessions in the header tab bar (1-20). Most recently active sessions appear first.',
+        min: SESSION_TAB_LIMIT_MIN,
+        max: SESSION_TAB_LIMIT_MAX,
+        description: `How many sessions the navigation sidebar lists (${SESSION_TAB_LIMIT_MIN}-${SESSION_TAB_LIMIT_MAX}). Pinned sessions come first, then the most recently active.`,
       },
       {
         key: 'historyLimit',

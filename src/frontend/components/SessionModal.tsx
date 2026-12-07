@@ -3,7 +3,6 @@ import { Modal } from './Modal';
 import { SortableList } from './SortableList';
 import { API } from '../api-paths';
 import { uiSessionName } from '../session-name';
-import { PinIcon } from './PinIcon';
 import type { SessionSearchResult, Persona, AvailableModel } from '../types';
 import { apiJSON, apiSend } from '../api';
 
@@ -304,10 +303,10 @@ export const SessionView: React.FC<SessionViewProps> = ({
   return (
     <>
       <div className="session-new-form">
-        <label className="settings-label" htmlFor="session-new-name">Session name</label>
+        <label className="field-label" htmlFor="session-new-name">Session name</label>
         <input
           id="session-new-name"
-          className="settings-input"
+          className="input"
           type="text"
           placeholder="Session name..."
           value={newNameInput}
@@ -315,10 +314,10 @@ export const SessionView: React.FC<SessionViewProps> = ({
           maxLength={128}
         />
         <div className="session-persona-row">
-          <label className="settings-label" htmlFor="session-persona-select">Persona for new session</label>
+          <label className="field-label" htmlFor="session-persona-select">Persona for new session</label>
           <select
             id="session-persona-select"
-            className="settings-input"
+            className="select"
             value={personaId}
             onChange={(e) => setPersonaId(e.target.value)}
             disabled={personasStatus !== 'ready' || personas.length === 0}
@@ -339,11 +338,11 @@ export const SessionView: React.FC<SessionViewProps> = ({
         </div>
         {providers.length > 0 && (
           <div className="session-model-row">
-            <div className="settings-field">
-              <label className="settings-label" htmlFor="session-provider-select">Provider</label>
+            <div className="field">
+              <label className="field-label" htmlFor="session-provider-select">Provider</label>
               <select
                 id="session-provider-select"
-                className="settings-input"
+                className="select"
                 value={selectedProvider}
                 onChange={(e) => { setNewProvider(e.target.value); setNewModelId(''); }}
                 disabled={providers.length <= 1}
@@ -351,11 +350,11 @@ export const SessionView: React.FC<SessionViewProps> = ({
                 {providers.map((p) => <option key={p} value={p}>{p}</option>)}
               </select>
             </div>
-            <div className="settings-field">
-              <label className="settings-label" htmlFor="session-model-select">Model</label>
+            <div className="field">
+              <label className="field-label" htmlFor="session-model-select">Model</label>
               <select
                 id="session-model-select"
-                className="settings-input"
+                className="select"
                 value={selectedModelId}
                 onChange={(e) => setNewModelId(e.target.value)}
                 disabled={providerModels.length === 0}
@@ -378,14 +377,14 @@ export const SessionView: React.FC<SessionViewProps> = ({
           </label>
         )}
         {canSetWorkdir && newMountDockerSocket && (
-          <div className="settings-description users-sock-warning">
-            ⚠ Security risk: the docker socket grants root-equivalent access to the host.
+          <div className="field-hint users-sock-warning">
+            <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" /> Security risk: the docker socket grants root-equivalent access to the host.
           </div>
         )}
         {canSetWorkdir && (
-          <div className="settings-field session-workdirs-row">
-            <label className="settings-label">Workdirs</label>
-            <div className="settings-description">If workdirs are added, a sandboxed session is created. Relative paths resolve from the server's $HOME</div>
+          <div className="field session-workdirs-row">
+            <label className="field-label">Workdirs</label>
+            <div className="field-hint">If workdirs are added, a sandboxed session is created. Relative paths resolve from the server's $HOME</div>
             <SortableList
               items={newWorkdirs}
               onChange={setNewWorkdirs}
@@ -394,17 +393,17 @@ export const SessionView: React.FC<SessionViewProps> = ({
               addButtonVariant="info"
             />
             {wdCheck && (wdCheck.checking ? (
-              <div className="settings-description">Checking workdirs…</div>
+              <div className="field-hint">Checking workdirs…</div>
             ) : wdCheck.errors.length ? (
-              <div className="settings-description" style={{ color: 'var(--c-danger-strong)' }}>
+              <div className="field-hint" style={{ color: 'var(--c-danger-strong)' }}>
                 {wdCheck.errors.join(' · ')}
               </div>
             ) : null)}
           </div>
         )}
-        <div className="settings-field session-messaging">
-          <label className="settings-label">Messaging</label>
-          <div className="settings-description">Sessions this one may message, and be messaged by. Agents can only reach their parent, their own task runs and the sessions paired here.</div>
+        <div className="field session-messaging">
+          <label className="field-label">Messaging</label>
+          <div className="field-hint">Sessions this one may message, and be messaged by. Agents can only reach their parent, their own task runs and the sessions paired here.</div>
           <SessionPeerPicker
             candidates={peerCandidates}
             selected={newPeers}
@@ -412,9 +411,9 @@ export const SessionView: React.FC<SessionViewProps> = ({
           />
         </div>
       </div>
-      <div className="btn-group">
+      <div className="btn-group btn-group--vertical">
         <button className="btn btn-primary session-create-btn" onClick={createNewSession} disabled={switching || workdirsInvalid || wdCheck?.checking}>
-          {switching ? '⏳ Creating…' : '✨ Create Session'}
+          {switching ? <><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> Creating…</> : <><i className="fa-solid fa-wand-magic-sparkles" aria-hidden="true" /> Create Session</>}
         </button>
       </div>
     </>
@@ -441,7 +440,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
             onClick={handleSetName}
             disabled={nameSaving || nameInput.trim() === (sessionName || '')}
           >
-            {nameSaving ? '…' : '✓'}
+            {nameSaving ? '…' : <i className="fa-solid fa-check" aria-hidden="true" />}
           </button>
         </div>
 
@@ -510,18 +509,18 @@ export const SessionView: React.FC<SessionViewProps> = ({
                   {onTogglePinnedSession && (
                     <button
                       type="button"
-                      className={`btn btn-default btn-row session-pin-toggle${pinnedSessionFiles.includes(session.sessionFile) ? ' pinned' : ''}`}
+                      className={`btn btn-ghost btn session-pin-toggle${pinnedSessionFiles.includes(session.sessionFile) ? ' pinned' : ''}`}
                       title={`${pinnedSessionFiles.includes(session.sessionFile) ? 'Unpin' : 'Pin'} session ${session.sessionName || session.id}`}
                       aria-label={`${pinnedSessionFiles.includes(session.sessionFile) ? 'Unpin' : 'Pin'} session ${session.sessionName || session.id}`}
                       aria-pressed={pinnedSessionFiles.includes(session.sessionFile)}
                       onClick={(e) => { e.stopPropagation(); onTogglePinnedSession(session); }}
                     >
-                      <PinIcon /> {pinnedSessionFiles.includes(session.sessionFile) ? 'Unpin' : 'Pin'}
+                      <i className="fa-solid fa-thumbtack" aria-hidden="true" /> {pinnedSessionFiles.includes(session.sessionFile) ? 'Unpin' : 'Pin'}
                     </button>
                   )}
                   {!isCurrentSession && (
                     <button
-                      className="btn btn-danger btn-row session-delete-btn"
+                      className="btn btn-danger btn session-delete-btn"
                       onClick={(e) => { e.stopPropagation(); handleDeleteSession(session.id); }}
                       title="Delete session"
                     >
@@ -530,7 +529,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
                   )}
                   {isCurrentSession && (
                     <button
-                      className="btn btn-warning btn-row session-clear-btn"
+                      className="btn btn-warning btn session-clear-btn"
                       onClick={(e) => { e.stopPropagation(); handleClearSession(session); }}
                       title="Clear session: start fresh with the same name and workdirs"
                     >
@@ -538,7 +537,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
                     </button>
                   )}
                   <button
-                    className="btn btn-default btn-row session-clone-btn"
+                    className="btn btn-ghost btn session-clone-btn"
                     onClick={(e) => { e.stopPropagation(); openCloneForm(session); }}
                     title="Clone session: copy its history into a new session"
                   >
@@ -566,7 +565,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
         <Modal open onClose={() => setView('list')} className="modal-session">
           <div className="modal-header">
             <h3>New session</h3>
-            <button className="modal-close" onClick={() => setView('list')}>✕</button>
+            <button className="modal-close" onClick={() => setView('list')}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
           </div>
           <div className="modal-body">{newSessionForm}</div>
         </Modal>
@@ -575,25 +574,25 @@ export const SessionView: React.FC<SessionViewProps> = ({
         <Modal open onClose={() => { if (!cloneBusy) setCloneTarget(null); }} className="modal-session">
           <div className="modal-header">
             <h3>Clone session</h3>
-            <button className="modal-close" onClick={() => { if (!cloneBusy) setCloneTarget(null); }}>✕</button>
+            <button className="modal-close" onClick={() => { if (!cloneBusy) setCloneTarget(null); }}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
           </div>
           <div className="modal-body">
             <div className="session-new-form">
-              <div className="settings-description">
+              <div className="field-hint">
                 Copies the history of “{cloneTarget.sessionName || cloneTarget.id}” into a new session.
               </div>
-              <label className="settings-label" htmlFor="session-clone-name">Session name</label>
+              <label className="field-label" htmlFor="session-clone-name">Session name</label>
               <input
                 id="session-clone-name"
-                className="settings-input"
+                className="input"
                 type="text"
                 value={cloneName}
                 onChange={(e) => setCloneName(e.target.value)}
                 maxLength={128}
               />
               {canSetWorkdir && (
-                <div className="settings-field session-workdirs-row">
-                  <label className="settings-label">Workdirs</label>
+                <div className="field session-workdirs-row">
+                  <label className="field-label">Workdirs</label>
                   <SortableList
                     items={cloneWorkdirs}
                     onChange={setCloneWorkdirs}
@@ -603,10 +602,10 @@ export const SessionView: React.FC<SessionViewProps> = ({
                   />
                 </div>
               )}
-              {cloneError && <div className="settings-description" style={{ color: 'var(--c-danger-strong)' }}>{cloneError}</div>}
-              <div className="btn-group">
+              {cloneError && <div className="field-hint" style={{ color: 'var(--c-danger-strong)' }}>{cloneError}</div>}
+              <div className="btn-group btn-group--vertical">
                 <button className="btn btn-primary session-clone-confirm" onClick={handleCloneSession} disabled={cloneBusy}>
-                  {cloneBusy ? '⏳ Cloning…' : 'Clone'}
+                  {cloneBusy ? <><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> Cloning…</> : 'Clone'}
                 </button>
                 <button className="btn" onClick={() => setCloneTarget(null)} disabled={cloneBusy}>Cancel</button>
               </div>
@@ -673,7 +672,7 @@ export const SessionPeerPicker: React.FC<{
                 disabled={disabled}
                 onClick={() => onToggle(id, false)}
               >
-                ✕
+                <i className="fa-solid fa-xmark" aria-hidden="true" />
               </button>
             </span>
           ))}
@@ -770,9 +769,9 @@ const SessionMessaging: React.FC<{ sessionId: string | null }> = ({ sessionId })
   const parent = links?.parent ?? null;
   const children: { id: string; name: string }[] = links?.children ?? [];
   return (
-    <div className="session-messaging settings-field">
-      <label className="settings-label">Messaging</label>
-      <div className="settings-description">
+    <div className="session-messaging field">
+      <label className="field-label">Messaging</label>
+      <div className="field-hint">
         Sessions that may message this one, and be messaged by it. Agents can only reach their parent, their own task runs and the sessions paired here.
       </div>
       {parent && (
@@ -784,7 +783,7 @@ const SessionMessaging: React.FC<{ sessionId: string | null }> = ({ sessionId })
         </div>
       )}
       {links === null ? (
-        <div className="settings-description">Loading…</div>
+        <div className="field-hint">Loading…</div>
       ) : (
         <SessionPeerPicker
           candidates={links.candidates ?? []}
@@ -793,7 +792,7 @@ const SessionMessaging: React.FC<{ sessionId: string | null }> = ({ sessionId })
           onToggle={(id, on) => void toggle(id, on)}
         />
       )}
-      {error && <div className="settings-description" style={{ color: 'var(--c-danger-strong)' }}>{error}</div>}
+      {error && <div className="field-hint" style={{ color: 'var(--c-danger-strong)' }}>{error}</div>}
     </div>
   );
 };
@@ -875,7 +874,7 @@ const WorkdirEditor: React.FC<{
   if (workdirs === null) {
     return (
       <div className="session-workdirs-edit">
-        <label className="settings-label">Workdirs (applied at next pi restart — session respawns on save)</label>
+        <label className="field-label">Workdirs (applied at next pi restart — session respawns on save)</label>
         <div className="session-workdirs-loading">Loading workdirs…</div>
       </div>
     );
@@ -884,8 +883,8 @@ const WorkdirEditor: React.FC<{
 
   return (
     <div className="session-workdirs-edit">
-      <label className="settings-label">Workdirs (applied at next pi restart — session respawns on save)</label>
-      {busy && <span className="settings-description">Session busy — wait for the current turn to finish.</span>}
+      <label className="field-label">Workdirs (applied at next pi restart — session respawns on save)</label>
+      {busy && <span className="field-hint">Session busy — wait for the current turn to finish.</span>}
       <SortableList
         items={workdirs}
         onChange={setWorkdirs}
@@ -895,17 +894,17 @@ const WorkdirEditor: React.FC<{
         disabled={busy || saving}
       />
       {wdCheck && (wdCheck.checking ? (
-        <div className="settings-description">Checking workdirs…</div>
+        <div className="field-hint">Checking workdirs…</div>
       ) : wdCheck.errors.length ? (
-        <div className="settings-description" style={{ color: 'var(--c-danger-strong)' }}>
+        <div className="field-hint" style={{ color: 'var(--c-danger-strong)' }}>
           {wdCheck.errors.join(' · ')}
         </div>
       ) : null)}
-      {error && <div className="settings-description" style={{ color: 'var(--c-danger-strong)' }}>{error}</div>}
+      {error && <div className="field-hint" style={{ color: 'var(--c-danger-strong)' }}>{error}</div>}
       {dirty && (
-        <div className="btn-group">
+        <div className="btn-group btn-group--vertical">
           <button className="btn btn-primary session-workdirs-save" onClick={apply} disabled={disabled}>
-            {saving ? '⏳ Restarting…' : '💾 Save workdirs'}
+            {saving ? <><i className="fa-solid fa-arrows-rotate" aria-hidden="true" /> Restarting…</> : <><i className="fa-solid fa-floppy-disk" aria-hidden="true" /> Save workdirs</>}
           </button>
         </div>
       )}

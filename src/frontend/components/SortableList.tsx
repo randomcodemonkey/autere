@@ -155,7 +155,7 @@ export function SortableList({
           onTouchMove={handleTouchMove}
           onTouchEnd={handleTouchEnd}
         >
-          <span className="sortable-list-drag-handle" title="Drag to reorder">⠿</span>
+          <span className="sortable-list-drag-handle" title="Drag to reorder"><i className="fa-solid fa-grip-lines" aria-hidden="true" /></span>
           <input
             className="sortable-list-input"
             type="text"
@@ -169,7 +169,7 @@ export function SortableList({
             disabled={disabled}
             title="Remove"
           >
-            ✕
+            <i className="fa-solid fa-xmark" aria-hidden="true" />
           </button>
         </div>
       ))}
@@ -185,7 +185,7 @@ export function SortableList({
           disabled={disabled}
         />
         <button
-          className={`btn btn-row btn-${addButtonVariant} sortable-list-add-btn`}
+          className={`btn btn btn-${addButtonVariant} sortable-list-add-btn`}
           onClick={handleAdd}
           disabled={disabled || !newItem.trim()}
           type="button"

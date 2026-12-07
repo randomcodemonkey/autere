@@ -210,7 +210,7 @@ describe('ScheduledTasksCard', () => {
       stubFetch();
       responseData = { tasks: [], runs: [] };
       cy.mount(<ScheduledTasksCard sseConnected={false} />);
-      cy.get('.settings-error').should('contain', 'Not connected');
+      cy.get('.alert.warning').should('contain', 'Not connected');
     });
   });
 
@@ -285,7 +285,7 @@ describe('ScheduledTasksCard', () => {
       cy.get('.scheduled-input-name').should('have.value', '');
       cy.get('.scheduled-input-schedule').should('have.value', '*/15 * * * *');
       cy.get('.scheduled-input-prompt').should('have.value', '');
-      cy.get('.scheduled-input-enabled').closest('.settings-field')
+      cy.get('.scheduled-input-enabled').closest('.field')
         .next('.scheduled-form-actions').should('exist');
     });
 
@@ -320,7 +320,7 @@ describe('ScheduledTasksCard', () => {
       const getPosted = captureSchedulerPost();
       cy.mount(<ScheduledTasksCard sseConnected={true} />);
       cy.get('.scheduled-new-btn').click();
-      cy.get('.scheduled-input-savesession').check();
+      cy.get('.scheduled-input-savesession').closest('label').click();
       cy.get('.scheduled-input-name').type('Kept sessions');
       cy.get('.scheduled-input-prompt').type('Do the thing');
       cy.get('.scheduled-save-btn').click();
@@ -369,7 +369,7 @@ describe('ScheduledTasksCard', () => {
       cy.get('.scheduled-new-btn').click();
       cy.get('.scheduled-input-schedule').clear();
       cy.get('.scheduled-input-schedule').type('*/5 * * * *');
-      cy.get('.settings-description').should('contain', 'Every 5 minutes');
+      cy.get('.field-hint').should('contain', 'Every 5 minutes');
     });
 
     it('validates the cron schedule and disables save', () => {
@@ -394,7 +394,7 @@ describe('ScheduledTasksCard', () => {
       cy.get('.scheduled-input-schedule').type('*/5 * * * *');
       cy.get('.scheduled-input-prompt').type('Do things');
       cy.get('.scheduled-save-btn').click();
-      cy.get('.scheduled-error').should('contain', 'Name and prompt are required');
+      cy.get('.alert.danger').should('contain', 'Name and prompt are required');
     });
 
     it('saves a new task and returns to the list', () => {
@@ -431,7 +431,7 @@ describe('ScheduledTasksCard', () => {
       cy.get('.scheduled-input-name').type('Test');
       cy.get('.scheduled-input-prompt').type('Do things');
       cy.get('.scheduled-save-btn').click();
-      cy.get('.scheduled-error').should('contain', 'Invalid schedule');
+      cy.get('.alert.danger').should('contain', 'Invalid schedule');
       cy.get('.card-title').should('contain', 'New Scheduled Task');
     });
 
@@ -442,8 +442,8 @@ describe('ScheduledTasksCard', () => {
       cy.get('.sortable-list-add .sortable-list-input').first().type('/home/autere/code{enter}');
       cy.get('.sortable-list-add .sortable-list-input').first().type('/home/autere/tmp{enter}');
       cy.get('.scheduled-input-clear').should('not.exist');
-      cy.get('.scheduled-input-reuse').check();
-      cy.get('.scheduled-input-clear').should('exist').check();
+      cy.get('.scheduled-input-reuse').closest('label').click();
+      cy.get('.scheduled-input-clear').should('exist').closest('label').click();
       cy.get('.scheduled-input-name').type('Sandboxed');
       cy.get('.scheduled-input-prompt').type('Do things');
       cy.get('.scheduled-save-btn').click();
@@ -462,8 +462,8 @@ describe('ScheduledTasksCard', () => {
       cy.get('.scheduled-edit-btn').click();
       cy.get('.scheduled-input-savesession').should('be.checked');
       cy.get('.scheduled-input-savelast').should('be.disabled');
-      cy.get('.scheduled-input-savesession').uncheck();
-      cy.get('.scheduled-input-savelast').should('be.enabled').check();
+      cy.get('.scheduled-input-savesession').closest('label').click();
+      cy.get('.scheduled-input-savelast').should('be.enabled').closest('label').click();
       cy.get('.scheduled-input-savesession').should('be.disabled');
     });
 
@@ -528,7 +528,7 @@ describe('ScheduledTasksCard', () => {
       cy.stub(window, 'fetch').returns(new Promise(() => { /* never */ }));
       cy.mount(<ScheduledTasksCard sseConnected={false} />);
       cy.get('.scheduled-loading').should('exist');
-      cy.get('.settings-error').should('not.exist');
+      cy.get('.alert.danger').should('not.exist');
     });
   });
 

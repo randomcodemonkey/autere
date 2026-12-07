@@ -91,14 +91,14 @@ describe('ChangesPage file selection', () => {
       </div>
     );
     // src/x.ts is the newest change's file → auto-selected without a click
-    cy.get('.changes-mod').should('have.length', 3);
-    cy.get('.changes-mod-diff').last().should('contain', 'third edit');
+    cy.get('.list-item').should('have.length', 3);
+    cy.get('.changes-diff').last().should('contain', 'third edit');
   });
 
   it('deselects on second click — empty state in the detail pane', () => {
     mountPage();
     cy.get('.files-row.files-file').contains('.files-name', 'long.ts').click();
-    cy.get('.changes-mods .changes-mod').should('exist');
+    cy.get('.changes-mods .list-item').should('exist');
 
     // Click the already-selected file: detail pane shows the empty state.
     cy.get('.files-row.files-file').contains('.files-name', 'long.ts').click();
@@ -106,6 +106,6 @@ describe('ChangesPage file selection', () => {
 
     // Selecting again restores the diff pane.
     cy.get('.files-row.files-file').contains('.files-name', 'long.ts').click();
-    cy.get('.changes-mods .changes-mod').should('exist');
+    cy.get('.changes-mods .list-item').should('exist');
   });
 });

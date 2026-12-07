@@ -1,5 +1,5 @@
 import React from 'react';
-import { PersonaSection, PersonasSettingsSection } from '../../src/frontend/components/Personas';
+import { PersonaMenu, PersonasSettingsSection } from '../../src/frontend/components/Personas';
 
 const personas = [
   { id: 'p1', name: 'Code Reviewer', description: 'Reviews code changes', prompt: 'You are a meticulous code reviewer.' },
@@ -20,39 +20,46 @@ function stubFetch(overrides: Record<string, any> = {}) {
       if (u.includes('/api/v1/personas/generate')) data = overrides.generate ?? { success: true, data: { prompt: 'Generated prompt.' } };
       if (u.includes('/api/v1/personas') && method === 'POST' && !u.includes('generate')) data = overrides.save ?? { success: true };
       if (u.includes('/api/v1/personas/') && method === 'DELETE') data = { success: true };
-      if (u.includes('/api/v1/session/persona')) data = { success: true };
+      if (u.includes('/api/v1/session/persona')) data = overrides.session ?? { success: true };
       (win as any).__personaCalls = calls;
       return Promise.resolve({ json: () => Promise.resolve(data), ok: true } as any);
     };
   });
 }
 
-describe('PersonaSection (Agent card)', () => {
-  it('renders the persona select with none active', () => {
+describe('PersonaMenu (context actions)', () => {
+  it('shows the active persona on the toggle', () => {
     stubFetch();
-    cy.mount(<PersonaSection persona={null} />);
-    cy.get('select.settings-input').should('have.value', '');
-    cy.get('select option').should('have.length', 3);
-    cy.get('select option').eq(1).should('contain', 'Code Reviewer');
-    cy.contains('Active: none').should('exist');
+    cy.mount(<PersonaMenu persona={{ id: 'p1', name: 'Code Reviewer' }} />);
+    cy.get('.dropdown-toggle').should('contain', 'Code Reviewer');
   });
 
-  it('shows the active persona', () => {
+  it('falls back to "No persona" when none is bound', () => {
     stubFetch();
-    cy.mount(<PersonaSection persona={{ id: 'p1', name: 'Code Reviewer' }} />);
-    cy.get('select.settings-input').should('have.value', 'p1');
-    cy.contains('Active: Code Reviewer').should('exist');
+    cy.mount(<PersonaMenu persona={null} />);
+    cy.get('.dropdown-toggle').should('contain', 'No persona');
   });
 
-  it('PUTs the session persona when changed', () => {
+  it('lists the personas and marks the active one', () => {
     stubFetch();
-    cy.mount(<PersonaSection persona={null} />);
-    cy.get('select.settings-input').select('p2');
+    cy.mount(<PersonaMenu persona={{ id: 'p1', name: 'Code Reviewer' }} />);
+    cy.get('.dropdown-toggle').click();
+    cy.get('.dropdown-item').should('have.length', 3);
+    cy.get('.dropdown-item.is-active').should('contain', 'Code Reviewer');
+  });
+
+  it('PUTs the session persona and reports the reply', () => {
+    stubFetch({ session: { success: true, data: { persona: { id: 'p2', name: 'Pirate' } } } });
+    const seen: Array<{ id: string; name: string } | null> = [];
+    cy.mount(<PersonaMenu persona={null} onChange={(p) => seen.push(p)} />);
+    cy.get('.dropdown-toggle').click();
+    cy.get('.dropdown-item').contains('Pirate').click();
     cy.window({ log: false }).then((win) => {
       const calls = (win as any).__personaCalls as Array<any>;
       const set = calls.find((c) => c.url.includes('/api/v1/session/persona'));
       expect(set, 'set-persona called').to.exist;
       expect(set.body).to.deep.equal({ personaId: 'p2' });
+      expect(seen[seen.length - 1]).to.deep.equal({ id: 'p2', name: 'Pirate' });
     });
   });
 });
@@ -100,7 +107,7 @@ describe('PersonasSettingsSection', () => {
     cy.contains('button', 'New Persona').click();
     cy.get('.modal').should('be.visible');
     cy.contains('button', 'Generate prompt').should('not.exist');
-    cy.get('.modal textarea.settings-input').type('A terse assistant');
+    cy.get('.modal textarea.input').type('A terse assistant');
     cy.contains('button', 'Generate prompt').should('exist');
     cy.contains('uses the given text and generates a prompt from it', { matchCase: false }).should('exist');
     cy.contains('button', 'Generate prompt').click();
@@ -110,15 +117,15 @@ describe('PersonasSettingsSection', () => {
       expect(gen, 'generate called').to.exist;
       expect(gen.body).to.deep.equal({ text: 'A terse assistant' });
     });
-    cy.get('.modal textarea.settings-input').should('have.value', 'Generated prompt.');
+    cy.get('.modal textarea.input').should('have.value', 'Generated prompt.');
   });
 
   it('create modal: saves a new persona', () => {
     stubFetch();
     cy.mount(<PersonasSettingsSection />);
     cy.contains('button', 'New Persona').click();
-    cy.get('.modal input.settings-input').eq(0).type('Tester');
-    cy.get('.modal textarea.settings-input').type('You test things.');
+    cy.get('.modal input.input').eq(0).type('Tester');
+    cy.get('.modal textarea.input').type('You test things.');
     cy.contains('button', 'Create Persona').click();
     cy.window({ log: false }).then((win) => {
       const calls = (win as any).__personaCalls as Array<any>;

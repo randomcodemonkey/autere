@@ -1513,6 +1513,10 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         if (!provider || !modelId) { sendJSON(c.res, { success: false, error: 'provider and modelId are required' }, 400); return; }
         log.http.info(`set_model ${provider}/${modelId} for ${c.user} session=${t.state.sessionState?.sessionId ?? '?'}`);
         const deferred = !(await t.setSessionModel(provider, modelId));
+        // An idle session had no process, so spawning one is what applied the
+        // change - the session list carries the model, and nothing else
+        // rebroadcasts it.
+        if (!deferred) broadcastToUser(c.user, { type: 'sessions', data: pm.listSessions(c.user, c.viewed) });
         sendJSON(c.res, deferred ? { success: true, deferred: true } : { success: true });
       } catch (err: any) {
         log.http.error(`set_model failed: ${err?.message || err}${err?.stack ? '\n' + err.stack : ''}`);
@@ -3148,7 +3152,25 @@ ${text.trim()}`).catch((err) => settle(err as Error));
           const cacheControl = url.pathname.startsWith('/assets/')
             ? 'public, max-age=31536000, immutable'
             : 'no-cache, no-store, must-revalidate';
-          sendFile(res, staticPath, { 'Content-Type': STATIC_MIME[ext || ''] || 'application/octet-stream', 'Cache-Control': cacheControl });
+          const headers = { 'Content-Type': STATIC_MIME[ext || ''] || 'application/octet-stream', 'Cache-Control': cacheControl };
+          // CSS reaches its assets (fonts, theme images) with root-absolute
+          // urls that the proxy prefix does not cover, and index.html rewriting
+          // never touches them - weave the prefix in here.
+          if (ext === 'css' && basePath) {
+            const css = readFileSync(staticPath, 'utf-8').replace(/url\(\//g, `url(${basePath}/`);
+            res.writeHead(200, headers);
+            res.end(css);
+            return;
+          }
+          sendFile(res, staticPath, headers);
+          return;
+        }
+        // A hashed bundle that no longer exists is a deploy-stale client, not
+        // a route: answering with the SPA shell would hand HTML to a module
+        // import ("not a valid JavaScript MIME type"). Fail honestly instead.
+        if (url.pathname.startsWith('/assets/')) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end('Not found');
           return;
         }
         // SPA fallback: the dashboard serves unknown non-API paths

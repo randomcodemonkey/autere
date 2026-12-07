@@ -50,7 +50,7 @@ export default class ErrorBoundary extends React.Component<{
       <div className="card error-boundary-card" role="alert">
         <div className="card-title">{this.props.name} failed to render</div>
         <div className="error-boundary-message">{msg}</div>
-        <div className="btn-group">
+        <div className="btn-group btn-group--vertical">
           <button
             className="btn btn-primary"
             onClick={() => {

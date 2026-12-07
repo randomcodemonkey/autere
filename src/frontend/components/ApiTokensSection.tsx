@@ -71,13 +71,13 @@ export const ApiTokensSection: React.FC = () => {
   };
 
   return (
-    <div className="settings-section">
-      <div className="settings-section-head"><h3 className="settings-section-title">API Tokens</h3></div>
+    <div className="form-section">
+      <div className="form-section-head"><h3 className="form-section-title">API Tokens</h3></div>
       {error && <div className="settings-error">{error}</div>}
 
       {created && (
-        <div className="settings-field api-token-created">
-          <label className="settings-label">New token — copy it now, it will not be shown again</label>
+        <div className="field api-token-created">
+          <label className="field-label">New token — copy it now, it will not be shown again</label>
           <div className="api-token-created-row">
             <code className="api-token-value">{created}</code>
             <button className="btn btn-primary" type="button" onClick={copy}>
@@ -87,9 +87,9 @@ export const ApiTokensSection: React.FC = () => {
         </div>
       )}
 
-      <div className="settings-field">
-        <label className="settings-label">Create token</label>
-        <div className="settings-description">
+      <div className="field">
+        <label className="field-label">Create token</label>
+        <div className="field-hint">
           Long-lived tokens for API clients (e.g. the TUI). Authenticates with{' '}
           <code>Authorization: Bearer &lt;token&gt;</code>. The full token is shown only once — copy it immediately.
         </div>
@@ -104,7 +104,7 @@ export const ApiTokensSection: React.FC = () => {
             onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); create(); } }}
             onChange={(e) => setName(e.target.value)}
           />
-          <button className="btn btn-primary btn-row sortable-list-add-btn" type="button" disabled={!name.trim()} onClick={create}>
+          <button className="btn btn-primary btn sortable-list-add-btn" type="button" disabled={!name.trim()} onClick={create}>
             Create
           </button>
         </div>

@@ -124,7 +124,7 @@ describe('Git repositories feature', () => {
     cy.get('.files-row').contains('seedrepo').click();
     cy.get('.files-row', { timeout: 15000 }).should('contain', 'seed.txt');
     cy.get('.files-row').contains('seedrepo').parent().find('.repo-row-btn').contains('info').click();
-    cy.get('.repo-detail', { timeout: 15000 }).should('contain', '⎇ main');
+    cy.get('.repo-detail', { timeout: 15000 }).should('contain', 'main');
     cy.get('.repo-detail').should('not.contain', 'Select a file to view or edit');
     // Section headers present
     cy.get('.repo-section-title').should('have.length', 3);
@@ -152,7 +152,7 @@ describe('Git repositories feature', () => {
     // git init with a prompted remote → repo created, detail pane loads
     cy.window().then((w) => cy.stub(w, 'prompt').returns('http://git:3000/e2e/plain.git'));
     cy.get('.repo-actions').contains('git init').click();
-    cy.get('.repo-detail', { timeout: 15000 }).should('contain', '⎇ main');
+    cy.get('.repo-detail', { timeout: 15000 }).should('contain', 'main');
     cy.get('.repo-detail').should('contain', 'No commits yet');
     cy.get('.repo-detail').should('contain', 'http://git:3000/e2e/plain.git');
 

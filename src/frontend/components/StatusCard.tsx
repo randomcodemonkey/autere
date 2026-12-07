@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { AgentCard } from './AgentCard';
-import { useCardState } from '../hooks/useCardState';
 import { API } from '../api-paths';
 import { apiJSON } from '../api';
 import type {
@@ -26,7 +25,6 @@ interface StatusCardProps {
   modelProvider?: string | null;
   onModelsFetched: (models: AvailableModel[]) => void;
   /** Persona bound to the active session */
-  persona: { id: string; name: string } | null | undefined;
   /** False = the viewed session has no live pi process (idle, disk-only) */
   sessionActive?: boolean;
   /** Spawns the session's pi process (the "Load" click on an idle session) */
@@ -100,7 +98,6 @@ export const StatusCard: React.FC<StatusCardProps> = ({
   activeModelId,
   modelProvider,
   onModelsFetched,
-  persona,
   sessionActive = true,
   onActivateSession,
   onCompact,
@@ -117,8 +114,6 @@ export const StatusCard: React.FC<StatusCardProps> = ({
   onLogout,
 }) => {
   const isAdmin = userRole === 'admin';
-
-  const { collapsed: systemCollapsed, toggle: toggleSystem } = useCardState('system');
 
   // ── Uptime (fetched on mount / reconnect / pi restart, ticked locally) ──
   // No poll: the two timestamps only change when autere or the pi process
@@ -164,7 +159,6 @@ export const StatusCard: React.FC<StatusCardProps> = ({
         stats={stats}
         modelProvider={modelProvider}
         extensions={extensions}
-        persona={persona}
         onCompact={onCompact}
         compactDisabled={compacting || statusType !== 'connected'}
         compacting={compacting}
@@ -175,10 +169,9 @@ export const StatusCard: React.FC<StatusCardProps> = ({
       )}
 
       {/* User / System */}
-      <div className={`card status-card-system${systemCollapsed ? ' collapsed' : ''}`}>
-        <div className="card-header" onClick={toggleSystem}>
+      <div className="card status-card-system">
+        <div className="card-header">
           <span className="card-title">System</span>
-          <button className="card-toggle" title={systemCollapsed ? 'Expand' : 'Collapse'}>{systemCollapsed ? '▸' : '▾'}</button>
         </div>
         <div className="status-card-body">
         <div className="modal-user-info">
@@ -206,11 +199,11 @@ export const StatusCard: React.FC<StatusCardProps> = ({
           <span className="modal-uptime-value">{formatBuildId()}</span>
         </div>
         <div className="status-card-system-actions">
-          <button className="btn btn-default" onClick={() => window.location.reload()}>⟲ Reload UI</button>
-          <button className="btn btn-default" onClick={onLogout}>🔒 Logout</button>
-          <button className="btn btn-danger" onClick={onRestart} disabled={restarting}>{restarting ? '⟳ Restarting…' : '⟳ Restart PI'}</button>
+          <button className="btn" onClick={() => window.location.reload()}><i className="fa-solid fa-rotate-left" aria-hidden="true" /> Reload UI</button>
+          <button className="btn" onClick={onLogout}><i className="fa-solid fa-arrow-right-from-bracket" aria-hidden="true" /> Logout</button>
+          <button className="btn btn-danger" onClick={onRestart} disabled={restarting}><i className="fa-solid fa-arrows-rotate" aria-hidden="true" /> {restarting ? 'Restarting…' : 'Restart PI'}</button>
           {isAdmin && (
-            <button className="btn btn-danger" onClick={onRestartBackend} disabled={restartingBackend}>{restartingBackend ? '⟳ Restarting…' : '⟳ Restart Autere'}</button>
+            <button className="btn btn-danger" onClick={onRestartBackend} disabled={restartingBackend}><i className="fa-solid fa-arrows-rotate" aria-hidden="true" /> {restartingBackend ? 'Restarting…' : 'Restart Autere'}</button>
           )}
         </div>
         </div>

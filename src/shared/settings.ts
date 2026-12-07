@@ -3,6 +3,11 @@
  * frontend (which renders it). One definition — the two copies drifted before.
  */
 
+/** How many sessions the navigation lists; one clamp for backend and UI. */
+export const SESSION_TAB_LIMIT_MIN = 1;
+export const SESSION_TAB_LIMIT_MAX = 40;
+export const SESSION_TAB_LIMIT_DEFAULT = 8;
+
 export interface SettingField {
   key: string;
   label: string;

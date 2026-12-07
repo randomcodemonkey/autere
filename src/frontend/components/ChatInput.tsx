@@ -33,6 +33,8 @@ interface ChatInputProps {
   /** Called after a successful send with the sent text and type — used for
    * optimistic display of the user message in the chat. */
   onSent?: (text: string, type: 'prompt' | 'steer' | 'followUp', sessionId?: string | null) => void;
+  /** Abort the running turn — the only abort control reachable from chat */
+  onAbort?: () => void;
   disabled?: boolean; // true when compacting — disables everything
   isStreaming?: boolean; // true when agent is streaming — shows Steer/Followup
   isActive?: boolean; // true when streaming or compacting — blocks /new command
@@ -79,7 +81,7 @@ const SLASH_COMMANDS: { cmd: string; use: string; description: string }[] = [
   { cmd: '/persona', use: '/persona <name>', description: 'Set the persona for this session.' },
 ];
 
-export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, onSetModel, onSetPersona, modelNames, onCompact, onError, onSent, disabled, isStreaming, isActive, steerPending, followUpPending, steerQueue, followUpQueue, onCancelPending, onModifyPending, sessionId }) => {
+export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, onSetModel, onSetPersona, modelNames, onCompact, onError, onSent, onAbort, disabled, isStreaming, isActive, steerPending, followUpPending, steerQueue, followUpQueue, onCancelPending, onModifyPending, sessionId }) => {
   // Draft persistence: the chat view unmounts on tab navigation (edits,
   // settings, ...) and the input text would be lost. Keep it in localStorage
   // keyed by session so each session remembers its own draft. ponytail:
@@ -411,12 +413,12 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
                   onMouseDown={(e) => e.preventDefault()} // keep textarea focus
                   onClick={() => removeImage(i)}
                 >
-                  ×
+                  <i className="fa-solid fa-xmark" aria-hidden="true" />
                 </button>
               </div>
             ) : (
               <div key={i} className="chat-attachment is-file">
-                <span className="chat-file-icon">📄</span>
+                <span className="chat-file-icon"><i className="fa-solid fa-file-lines" aria-hidden="true" /></span>
                 <span className="chat-file-name" title={img.name}>{img.name}</span>
                 <button
                   type="button"
@@ -425,7 +427,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={() => removeImage(i)}
                 >
-                  ×
+                  <i className="fa-solid fa-xmark" aria-hidden="true" />
                 </button>
               </div>
             )
@@ -443,7 +445,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
             onClick={() => fileInputRef.current?.click()}
             disabled={isDisabled || images.length >= MAX_ATTACHED}
           >
-            ⬆️ Upload
+            <i className="fa-solid fa-arrow-up-from-bracket" aria-hidden="true" /> Upload
           </button>
         </div>
       )}
@@ -498,6 +500,15 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
             >
               Follow-up{followUpPending ? <span className="badge warning pending-count">{followUpPending}</span> : null}
             </button>
+            {onAbort && (
+              <button
+                className="chat-send-btn chat-abort-btn"
+                onMouseDown={(e) => e.preventDefault()} // keep textarea focus (no collapse)
+                onClick={onAbort}
+              >
+                Abort
+              </button>
+            )}
           </div>
         ) : (
           <button
@@ -536,7 +547,7 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
                 <span className="chat-help-desc">{description}</span>
               </div>
             ))}
-            <button className="btn btn-default btn-row chat-help-close" onClick={() => setShowHelp(false)}>Close</button>
+            <button className="btn btn-ghost btn chat-help-close" onClick={() => setShowHelp(false)}>Close</button>
           </div>
         </div>
       )}

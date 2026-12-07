@@ -1,43 +1,20 @@
-// aune - SCSS styles
-// Converted from inline styles in index.html
-
-// -- Design tokens ---------------------------------------------------------------
-// Theme palettes live in src/frontend/themes/*.scss — one file per theme.
-// midnight is the :root default; others override via html[data-theme='…'].
-@use './themes/midnight';
-@use './themes/gray';
-@use './themes/light';
-@use './themes/evergreen';
+// autere - app styles on top of @randomcodemonkey/aurora.
+// aurora (tokens, themes, reset, chrome, badges, buttons, cards, fields, lists,
+// tables, modals, tabs, toasts) is imported by main.tsx before this file, so
+// rules here win where they overlap. Nothing below re-declares an aurora
+// primitive: what is left is autere's own surfaces (stream, chat, files, repo,
+// changes, sessions, settings, tools, issues, users, mcp, skills, personas,
+// extensions) plus the app modifiers those surfaces need.
+// App-only design tokens live in src/frontend/app-tokens.scss.
+@use './app-tokens';
 
 // -- Badges ----------------------------------------------------------------------
-// Small pill labels. Base class provides shape/typography; semantic
-// modifiers bring the colors. Usage: <span class="badge success">3</span>
-// Vocabulary: .badge = chip, .badge.success|danger|warning|info = colour (add
-// .pulse for a live dot), .badge.pulse animates. Sizing overrides on a page
-// class are fine; a new look belongs here as a modifier, not as a new pill.
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.1rem 0.45rem;
-  border-radius: 0.5rem;
-  font-size: 0.65rem;
-  font-weight: 500;
-  line-height: 1.4;
-  white-space: nowrap;
-  background: var(--c-muted-bg);
-  color: var(--c-muted);
-
-  &.success { background: var(--c-success-bg); color: var(--c-success); }
-  &.danger  { background: var(--c-danger-bg);  color: var(--c-danger); }
-  &.warning { background: var(--c-warning-bg); color: var(--c-warning); }
-  &.info    { background: var(--c-info-bg);    color: var(--c-info); }
-
-  &.pulse { animation: pulse 1.5s infinite; }
-}
+// From aurora: .badge (+ .success|danger|warning|info|pulse).
 
 // -- Reset ----------------------------------------------------------------------
-* { margin: 0; padding: 0; box-sizing: border-box; }
+
+// aurora's .chrome--pinned is full height through a percentage chain, so the
+// app's mount node has to be full height too (the old app had the same rule).
 
 html, body {
   height: 100%;
@@ -51,123 +28,12 @@ html, body {
   text-size-adjust: 100%;
 }
 
-body {
-  display: flex;
-  flex-direction: column;
-}
-
-// -- Login Screen ---------------------------------------------------------------
-.login-screen {
-  display: none;
-  position: fixed;
-  inset: 0;
-  background: var(--c-surface);
-  z-index: 2000;
-  align-items: center;
-  justify-content: center;
-
-  &.open {
-    display: flex;
-  }
-}
-
-.login-form-container {
-  background: var(--c-surface-2);
-  border: 1px solid var(--c-border);
-  border-radius: 0.75rem;
-  padding: 2rem;
-  width: 90%;
-  max-width: 360px;
-  text-align: center;
-}
-
-.login-title {
-  color: var(--c-text);
-  font-size: 1rem;
-  margin-bottom: 1.5rem;
-}
-
-.login-input {
-  width: 100%;
-  padding: 0.6rem 0.75rem;
-  background: var(--c-surface-deep);
-  border: 1px solid var(--c-border-2);
-  border-radius: 0.5rem;
-  color: var(--c-text-2);
-  font-size: 0.85rem;
-  font-family: inherit;
-  outline: none;
-  margin-bottom: 1rem;
-  box-sizing: border-box;
-
-  &:focus {
-    border-color: var(--c-info);
-  }
-
-  &::placeholder {
-    color: var(--c-text-dimmest);
-  }
-}
-
-.login-error {
-  color: var(--c-danger);
-  font-size: 0.75rem;
-  margin-bottom: 0.75rem;
-  display: none;
-
-  &.visible {
-    display: block;
-  }
-}
-
-.login-btn {
-  width: 100%;
-  padding: 0.6rem;
-  background: var(--c-border);
-  border: 1px solid var(--c-border-2);
-  border-radius: 0.5rem;
-  color: var(--c-text-2);
-  font-size: 0.85rem;
-  font-family: inherit;
-  font-weight: 500;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--c-border-2);
-  }
-}
-
-// -- Loading New Session --------------------------------------------------------
-.loading-new-session {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 4rem 2rem;
-  text-align: center;
-  flex: 1;
-  min-height: 0;
-
-  .loading-spinner {
-    width: 40px;
-    height: 40px;
-    border: 3px solid rgba(255, 255, 255, 0.1);
-    border-top-color: var(--c-white);
-    border-radius: 50%;
-    animation: spin 1s linear infinite;
-    margin-bottom: 1rem;
-  }
-
-  .loading-text {
-    font-size: 1.1rem;
-    color: rgba(255, 255, 255, 0.7);
-  }
-
-  .loading-error {
-    color: var(--c-danger);
-    font-size: 0.95rem;
-    margin-bottom: 0.5rem;
-  }
+// -- Login ----------------------------------------------------------------------
+// aurora's .login pattern; only the logo in the title is app-specific.
+.login .logo-icon {
+  width: 1.6rem;
+  height: 1.6rem;
+  margin-right: 0.5rem;
 }
 
 // -- Logo -----------------------------------------------------------------------
@@ -180,77 +46,20 @@ body {
   margin-right: 0.3rem;
 }
 
-// -- Header ---------------------------------------------------------------------
-.header {
-  background: var(--c-surface-2);
-  padding: 0 1rem;
-  border-bottom: 1px solid var(--c-border);
-  // The middle (.session-tabs) column flexes to fill the bar between the
-  // logo (fixed) and the menu (fixed); tabs use flex:1 1 0 and grow evenly
-  // — see .session-tab
-  display: grid;
-  // h1 sizes to content; the .session-tabs column flexes to fill the bar
-  // (tabs use flex:1 1 0 and grow evenly — see .session-tab)
-  grid-template-columns: auto minmax(0, 1fr) auto; // menu fixed; middle col fills the bar
-  align-items: stretch;
-  flex-shrink: 0;
-
-  > div {
-    display: flex;
-    align-items: center;
-  }
-
-  h1 {
-    margin: 0 1rem 0 0;
-    font-size: 0.9rem;
-    font-weight: 600;
-    color: var(--c-text);
-    display: flex;
-    align-items: center;
-    line-height: 1;
-    justify-self: start;
-    align-self: center;
-  }
-
-  .header-menu {
-    justify-self: end;
-    align-self: stretch;
-  }
-
-  // The header bar height normally comes from the session tabs (min-height
-  // 2.2rem); keep the bar that tall even while no sessions are loaded yet
-  min-height: 2.2rem;
-
-  .session-tabs {
-    gap: 2px;
-    // Stretch into the 1fr middle column so tabs fill the full header bar
-    // (justify-self:start would pin to max-content and leave dead space);
-    // the fill direction is handled by each tab's flex:1 1 0
-    justify-self: stretch;
-    align-self: stretch;
-  }
-
-  &.header-disconnected {
-    background: var(--c-brown-bg);
-    border-bottom-color: var(--c-danger-border);
-  }
+// -- App shell -----------------------------------------------------------------
+// The frame is aurora's .chrome--pinned: bars stay put, the view inside the
+// sheet owns its scroll (the chat input has to stay reachable).
+// The sheet already carries the frame's gutter (aurora .chrome-content); this
+// is the app's own row: no padding of its own, or the two would stack.
+.container {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  display: flex;
 }
 
 // -- Status Badge ---------------------------------------------------------------
 // Base layout for the header status segment; colour comes from .status-*
-.status-badge {
-  font-size: 0.65rem;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  cursor: pointer;
-}
-
-.status-connected    { background: var(--c-success-bg); color: var(--c-success); }
-.status-streaming    { background: var(--c-warning-bg); color: var(--c-warning); }
-.status-idle         { background: var(--c-muted-bg); color: var(--c-muted); }
-.status-loading      { background: var(--c-info-bg); color: var(--c-info); }
-.status-disconnected { background: var(--c-danger-bg); color: var(--c-danger); }
 
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
 
@@ -258,9 +67,7 @@ body {
   flex: 1;
   min-height: 0;
   min-width: 0;
-  border: 2px solid transparent;
   border-radius: 0.5rem;
-  transition: border-color 0.3s, box-shadow 0.3s;
   display: flex;
   flex-direction: column;
   position: relative;
@@ -274,7 +81,7 @@ body {
 }
 
 // Settings rendered as a card inside the chat area
-.chat-wrapper .settings-card {
+.chat-wrapper .page-split {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
@@ -282,7 +89,6 @@ body {
 
 // Status card: unified inner padding/spacing for the session & system cards
 // (content was ported from modals, whose .modal-body had 0.75rem 1rem).
-.status-card-session,
 .status-card-inactive {
   display: flex;
   flex-direction: column;
@@ -320,79 +126,52 @@ body {
 // Single badge: shows the session name/id, colored by connection/streaming
 // state via the .status-* classes. Full-height flush segment of the header
 // bar (no rounded pill).
-.session-badge {
-  height: 100%;
-  min-height: 2.2rem;
-  padding: 0 0.75rem;
-  border-radius: 0;
-  font-size: 0.65rem;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: filter 0.15s;
+// On the status page itself the pill is the current page: a touch brighter.
+.status-badge[aria-current='page'] { filter: brightness(1.25); }
 
-  &:hover {
-    filter: brightness(1.25);
-  }
-
-  &.disabled {
-    opacity: 0.4;
-    cursor: not-allowed;
-  }
-}
-
-// -- Header session tabs (quick-switch to other running sessions) ---------------
-// Visual separation between session tabs and the view menu buttons
-.session-header-sep {
-  width: 1px;
-  background: rgba(255, 255, 255, 0.08);
-  align-self: stretch;
-  margin-right: 0.6rem;
-}
-
-.header { position: relative; }
-
-.session-tabs {
-  gap: 2px;
-  display: flex;
-  align-items: stretch;
-  justify-content: flex-end;
-  border-left: 1px solid rgba(255, 255, 255, 0.08); // gray edge for the first (leftmost) tab
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
-
-  // Tabs shrink to fit, while overflow remains visible for the name tooltip.
-  min-width: 0;
+// Context title: the session's own way back to chat.
+.chrome-context-title-link {
+  display: block;
   max-width: 100%;
-  overflow: visible;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+
+  &:hover { color: var(--c-text); text-decoration: underline; text-underline-offset: 0.15rem; }
 }
 
-// A session tab group contains the switch target plus independent pin/delete actions.
+// -- Session rows in the rail (aurora .chrome-subnav) --------------------------
+// Each row is an aurora .chrome-subnav-item; autere adds the per-session pin
+// and delete actions on top of it.
 .session-tab-item {
   position: relative;
-  flex: 1 1 0;
+  display: flex;
+  align-items: center;
   min-width: 0;
-  min-height: 2.2rem;
-  border-left: 1px solid rgba(255, 255, 255, 0.06);
 
+  // Full session name on hover: the row label itself ellipsizes.
   &::after {
     content: attr(data-tooltip);
     position: absolute;
-    z-index: 1000;
+    z-index: var(--a-z-dropdown);
     top: calc(100% + 0.35rem);
     left: 50%;
     width: max-content;
     max-width: min(24rem, calc(100vw - 1rem));
     padding: 0.45rem 0.65rem;
     border: 1px solid var(--c-border);
-    border-radius: 0.35rem;
+    border-radius: var(--a-radius-sm);
     background: var(--c-surface);
     color: var(--c-text);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-    font-size: 0.75rem;
-    font-weight: 500;
+    font-size: var(--a-fs-sm);
     line-height: 1.35;
     text-align: center;
     white-space: normal;
@@ -409,148 +188,28 @@ body {
     visibility: visible;
     transform: translate(-50%, 0);
   }
-
-  &:first-child::after {
-    left: 0;
-    transform: translateY(0.15rem);
-  }
-
-  &:first-child:hover::after, &:first-child:focus-within::after { transform: none; }
-  &:last-child::after { left: auto; right: 0; transform: translateY(0.15rem); }
-  &:last-child:hover::after, &:last-child:focus-within::after { transform: none; }
-}
-
-// "Loading sessions…" placeholder while the first sessions list is in flight
-.session-tabs-loading {
-  color: var(--c-text-ghost);
-  font-size: 0.75rem;
-  font-weight: 700;
-  flex: 1; // span the whole row
-  text-align: center;
-  min-width: 0;
 }
 
 .session-tab {
-  height: 100%;
-  min-height: 2.2rem;
-  width: 100%;
-  padding: 0 2.6rem 0 0.75rem;
-  font-size: 0.65rem;
-  font-weight: 500;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center; // text centers when the tab grows wider than content (via badge-text's auto margin)
-  border: none;
-  border-left: none;
-  cursor: pointer;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  // The row spans the rail even for a short name.
+  flex: 1;
   min-width: 0;
-  flex: none;
-  transition: filter 0.15s;
-
-  &:hover { filter: brightness(1.25); }
-
-  // Non-selected running sessions: slightly darker orange than the
-  // selected session's status badge colors; idle (non-running) padding
-  // slots gray
-  // Underline decorator (same as the Files/Changes tabs): color reflects
-  // session state
-  border-bottom: 2px solid transparent;
-
-  // running = pi process alive, turn idle — amber
-  // working = turn in flight — brighter yellow
-  &.running {
-    background: var(--c-warning-bg);
-    color: var(--c-state-running);
-    border-bottom-color: var(--c-state-running);
-  }
-
-  &.working {
-    background: var(--c-warning-bg);
-    color: var(--c-state-working);
-    border-bottom-color: var(--c-state-working);
-  }
-
-  &.idle {
-    background: var(--c-muted-bg);
-    color: var(--c-text-faint);
-    border-bottom-color: var(--c-state-idle);
-  }
-
-  &.offline {
-    background: var(--c-muted-bg);
-    color: var(--c-text-faint);
-    border-bottom-color: var(--c-state-offline);
-  }
+  // room for the pin / delete actions overlaid at the right edge
+  padding-right: 0.5rem;
 }
 
-// The selected session session-badge renders inside the tab row; on
-// mobile only it is shown, other running tabs are hidden.
-.session-tabs .session-badge {
-  flex: 0 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-}
-@media (max-width: 768px) {
-  // Mobile: only the selected session group is shown in the header.
-  .session-tabs .session-tab-item:not(.selected) { display: none; }
-  .session-tabs .session-tab-item.selected { flex: 1; }
-
-  // The badge becomes the middle bar: grow into all the space between the
-  // logo (fixed) and the hamburger menu (fixed). Left border mirrors the
-  // container's existing right separator.
-  .header { grid-template-columns: auto 1fr auto; }
-  // .header prefix needed for specificity over the earlier nested mobile rule
-  .header .session-tabs {
-    justify-self: stretch; // column is 1fr — fill it (overriding an earlier justify-self:end)
-    justify-content: stretch;
-    border-left: 1px solid rgba(255, 255, 255, 0.08);
-    border-right: none; // the menu's own border-left separates — avoid a double line
-  }
-  .session-tabs .session-badge {
-    flex: 1;
-    justify-content: center;
-  }
+.session-tabs-loading {
+  align-self: center;
+  opacity: 0.6;
+  font-size: var(--a-fs-sm);
 }
 
-// The selected session badge fills its tab group and leaves room for actions.
-.session-tabs .session-tab-item > .session-badge {
-  align-self: stretch;
-  height: 100%;
-  width: 100%;
-  min-width: 0; // per-system ellipsis like .session-tab (overrides the badge's flex-shrink:0)
-  overflow: hidden;
-  flex: none;
-
-  .session-badge-text {
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    margin-right: auto;
-    padding-right: 2.5rem; // leave room for pin/delete controls
-  }
-}
-
-// Underline on the selected session's badge-tab too — state-colored:
-// idle=green, running=amber, working=bright yellow, compacting=blue, offline=red
-// The badge body is ALWAYS green; only the underline reflects the state
-.session-tabs .session-badge.session-badge-tab {
-  background: var(--c-success-bg);
-  color: var(--c-success);
-  border-bottom: 2px solid transparent;
-  &.tab-idle      { border-bottom-color: var(--c-state-idle); }
-  &.tab-running   { border-bottom-color: var(--c-state-running); }
-  &.tab-working   { border-bottom-color: var(--c-state-working); }
-  &.tab-compacting{ border-bottom-color: var(--c-state-compacting); }
-  &.tab-offline   { border-bottom-color: var(--c-state-offline); }
-}
-
-// Independent pin/delete actions overlaid at the tab's right edge.
+// Pin / delete actions overlaid at the tab's right edge, revealed on hover so
+// the label gets the whole tab.
 .session-tab-pin, .session-tab-close {
   position: absolute;
+  opacity: 0;
+  transition: opacity 0.12s;
   z-index: 2;
   top: 50%;
   transform: translateY(-50%);
@@ -566,305 +225,53 @@ body {
   color: var(--c-text-ghost-2);
   cursor: pointer;
 
-  &:hover { color: var(--c-text); background: rgba(255, 255, 255, 0.08); }
+  &:hover { color: var(--c-text); background: var(--c-hover-tint-2); }
 }
-.session-tab-pin { right: 1.25rem; }
+.session-tab-pin { right: 1.15rem; }
 .session-tab-pin.pinned { color: var(--c-warning); }
-.session-tab-pin svg { width: 0.55rem; height: 0.75rem; }
 .session-tab-close { right: 0.1rem; }
-.session-tab-close .session-tab-close-icon { height: 0.55rem; width: auto; display: block; }
-.session-tab-close:hover { color: var(--c-danger, var(--c-danger-strong)); }
+.session-tab-close .session-tab-close-icon { font-size: 0.55rem; display: block; }
+.session-tab-pin .session-tab-pin-icon { font-size: 0.6rem; display: block; }
+.session-tab-close:hover { color: var(--c-danger); }
 
-// Tab text truncates before the overlaid session actions.
+.session-tab-item:hover .session-tab-pin,
+.session-tab-item:hover .session-tab-close,
+.session-tab-item:focus-within .session-tab-pin,
+.session-tab-item:focus-within .session-tab-close { opacity: 1; }
 
-// Underline for non-selected tabs (incl. compacting sessions)
-.session-tab {
-  &.compacting {
-    background: var(--c-muted-bg);
-    color: var(--c-text-faint);
-    border-bottom-color: var(--c-state-compacting);
-  }
-}
+.session-tab-item:hover .session-tab,
+.session-tab-item:focus-within .session-tab { padding-right: 2.2rem; }
 
-// Mobile-tap dropdown for switching sessions from the collapsed tab;
-// anchored to .header (position:relative) so it isn't clipped by the
-// .session-tabs flex box
-.session-tabs-dropdown {
-  position: absolute;
-  top: calc(100% + 0.35rem);
-  right: 0.5rem;
-  background: var(--c-surface);
-  border: 1px solid var(--c-border);
-  border-radius: 0.5rem;
-  padding: 0.25rem;
-  display: flex;
-  flex-direction: column;
-  // Widen to content so session names don't truncate eagerly (same as the
-  // chat model dropdown)
-  min-width: 10rem;
-  width: max-content;
-  max-width: min(90vw, 36rem);
-  z-index: 100;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-  .session-menu-item {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    padding: 0 0.35rem;
-    border-radius: 0.35rem;
-
-    &:hover { background: var(--c-surface-3); }
-  }
-  .session-menu-switch {
-    display: flex;
-    align-items: center;
-    gap: 0.45rem;
-    flex: 1;
-    min-width: 0;
-    text-align: left;
-    background: none;
-    border: none;
-    color: var(--c-muted);
-    font-size: 0.8rem;
-    padding: 0.5rem 0.25rem;
-    cursor: pointer;
-    white-space: nowrap;
-  }
-  .session-menu-item-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-  .session-menu-pin {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 0.3rem;
-    min-width: 3.2rem;
-    height: 2rem;
-    padding: 0 0.4rem;
-    border: 0;
-    border-radius: 0.25rem;
-    background: none;
-    color: var(--c-text-ghost-2);
-    cursor: pointer;
-  }
-  .session-menu-pin:hover { background: var(--c-surface-3); }
-  .session-menu-pin.pinned { color: var(--c-warning); }
-  .session-menu-pin svg { width: 0.65rem; height: 0.85rem; }
-}
-
-.header > .session-tabs-dropdown {
-  // Undo .header > div { align-items: center } (class+element beats the plain class)
-  align-items: stretch;
-}
-
-// -- View menu (header) ---------------------------------------------------------
-// Always a hamburger dropdown (mobile AND desktop) — the view list outgrew the
-// inline segmented menu; the label shows the active view.
-.view-menu-mobile {
-  position: relative;
-}
-
-.view-menu-toggle {
-  position: relative;
-  height: 100%;
-  min-height: 2.2rem;
-  width: 5.5rem; // fixed width ≈ 88px — stable across active view names
-  max-width: 5.5rem;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  background: transparent;
-  border: none;
-  border-left: 1px solid var(--c-border);
-  border-radius: 0;
-  color: var(--c-muted);
-  font-size: 0.7rem;
-  padding: 0 0.5rem;
-  cursor: pointer;
-  overflow: hidden;
-}
-
-.view-menu-label {
-  color: var(--c-text-2);
-  flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-
-.view-menu-hamburger {
-  flex-shrink: 0;
-}
-
-.view-menu-dropdown {
-  position: absolute;
-  top: calc(100% + 0.35rem);
-  right: 0;
-  background: var(--c-surface);
-  border: 1px solid var(--c-border);
-  border-radius: 0.5rem;
-  padding: 0.25rem;
-  display: flex;
-  flex-direction: column;
-  min-width: 8rem;
-  z-index: 100;
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-}
-
-.view-menu-item {
-  background: none;
-  border: none;
-  color: var(--c-muted);
-  font-size: 0.75rem;
-  text-align: left;
-  display: flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.45rem 0.6rem;
-  border-radius: 0.35rem;
-  cursor: pointer;
-
-  &:hover {
-    background: var(--c-surface-3);
-    color: var(--c-text-muted);
-  }
-
-  &.active {
-    color: var(--c-text);
-    background: var(--c-border);
-  }
-}
-
+// The mobile bar already names the session, and the brand text would eat the
+// room the header actions need.
 @media (max-width: 768px) {
-  .header {
-    padding-left: 0.5rem;
-    padding-right: 0.5rem;
-
-    // Session tab sits flush against the menu (gap 0) — halve the logo gap
-    // so both edges of the tab read the same
-    h1 { margin-right: 0.5rem; }
-  }
-
-  // Halve all card side padding on mobile
-  .card { padding-left: 0.3rem; padding-right: 0.3rem; }
+  .chat-session-name { display: none; }
 }
 
-.session-switching {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0;
-  font-size: 0.7rem;
-  font-weight: 600;
-  color: var(--c-info, var(--c-info));
+// Views live in the header dropdown: the active view, then a disclosure caret.
+.view-menu-icon { font-size: 0.5rem; line-height: 1; margin-left: 0.1rem; opacity: 0.7; }
 
-  &::before {
-    content: '';
-    width: 0.7rem;
-    height: 0.7rem;
-    border: 2px solid var(--c-info, var(--c-info));
-    border-top-color: transparent;
-    border-radius: 50%;
-    animation: spin 0.8s linear infinite;
-  }
-}
+.view-menu-label { max-width: 6rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-@keyframes spin { to { transform: rotate(360deg); } }
-
-.session-badge-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-// Inside a session tab, the auto margin absorbs the tab's free width so the
-// text stays centered while any close affordance pins to the tab's end.
-.session-tab .session-badge-text {
-  margin-right: auto;
-}
-
-.session-badge .connection-dot {
-  margin-right: 0.35rem;
-  flex-shrink: 0;
-}
+// The badge on the toggle is the collapsed view of the same count: hide it
+// while the menu is open so it does not appear twice.
+.dropdown.is-open .view-menu-toggle .view-badge { display: none; }
 
 // -- Connection Dot -------------------------------------------------------------
-.connection-dot {
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 50%;
-  display: inline-block;
-  margin-right: 0.5rem;
-  vertical-align: middle;
-}
-
-// Session-state colors — single source of truth, shared by header tabs,
-// badge underlines and the mobile session dropdown dots
-:root {
-  --c-state-idle:       var(--c-text-dimmer);                // not running
-  --c-state-running:    var(--c-amber);      // pi alive, turn idle
-  --c-state-working:    var(--c-warning);    // turn in flight
-  --c-state-compacting: var(--c-info);       // compact in progress
-  --c-state-offline:    var(--c-danger);     // process died / disconnected
-}
-
-.dot-green  { background: var(--c-success); }
-.dot-yellow { background: var(--c-warning); }
-.dot-gray   { background: var(--c-state-idle); }
-.dot-amber  { background: var(--c-state-running); }
-.dot-blue   { background: var(--c-state-compacting); }
-.dot-red    { background: var(--c-danger); }
-
-.header-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  margin-left: 0.5rem;
-  vertical-align: middle;
-}
-
-.header-status-text {
-  font-size: 0.7rem;
-  color: var(--c-muted);
-}
-
-.modal-header-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  margin-left: 0.5rem;
-}
-
-.modal-header-status-text {
-  font-size: 0.7rem;
-  color: var(--c-muted);
-}
 
 // -- Container ------------------------------------------------------------------
-.container {
-  width: 100%;
-  flex: 1;
-  margin: 0 auto;
-  padding: 1.5rem;
-  display: flex;
-  flex-direction: row;
-  gap: 1rem;
-  min-height: 0;
-  min-width: 0;
-}
 
-// -- Cards ----------------------------------------------------------------------
-.cards-scroll {
-  flex-shrink: 0;
-  width: 100%;
-  max-width: 280px;
-  display: flex;
-  flex-direction: column;
+// -- Status view ---------------------------------------------------------------
+// Agent + System are one page of their own, not a column beside the other views.
+.status-view {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
+  align-content: start;
+  align-items: start;
   gap: 1rem;
   overflow-y: auto;
-  // Match the chat-wrapper's 2px transparent border so the status cards sit
-  // at exactly the same inset as the chat/settings cards.
-  border: 2px solid transparent;
 }
 
 // ── ErrorBoundary fallback ──
@@ -890,48 +297,36 @@ body {
   word-break: break-word;
 }
 
-.card {
-  background: var(--c-surface-2);
-  border-radius: 0.75rem;
-  border: 1px solid var(--c-border);
-  padding: 0.5rem 0.625rem;
-  flex-shrink: 0;
-
-  &.collapsed {
-    > :not(.card-header) {
-      display: none !important;
-    }
-
-    .card-header {
-      margin: 0;
-    }
-  }
-}
-
-.card-title {
-  font-size: 0.7rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--c-text-ghost-2);
-  // Flex so header badges can be pushed to the right edge, just before
-  // the expand triangle
-  display: flex;
-  align-items: center;
-  gap: 0.35rem;
-
-  .badge { margin-left: auto; }
-}
-
 // Keep all card headers the same height whether they contain buttons or
 // only a title — titles without buttons otherwise render visibly shorter.
 // Chat card title: the session name sits next to the label when pi has one,
 // in normal case (it is user data, not a section label) and cut short so the
 // thinking/tools/edits toggles keep their room.
-.card-title .chat-title {
+
+// The chat header row must be able to shrink: the session name and the
+// filter pills together are wider than a phone.
+.stream-card > .card-title {
+  // The title row spans the card, so the filter/action group can end it
+  // (aurora's .card-title is margin-right:auto, which would shrink it to the
+  // label and leave the buttons hanging next to the text).
+  width: 100%;
+  margin-right: 0;
+  min-width: 0;
+  gap: 0.5rem;
+  // On a phone the session name and the filter pills cannot share a line.
+  flex-wrap: wrap;
+  row-gap: 0.35rem;
+}
+
+.chat-title {
   display: flex;
   align-items: baseline;
-  gap: 0.5rem;
+  gap: 0.4rem;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+
+  .chat-session-name { overflow: hidden; text-overflow: ellipsis; }
 }
 
 .chat-session-name {
@@ -949,96 +344,17 @@ body {
   line-height: 2.4rem;
 }
 
-.card-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 0.625rem;
-  cursor: pointer;
-  user-select: none;
-  // Separator under every card header, like the settings section heads
-  padding-bottom: 0.4rem;
-  border-bottom: 1px solid var(--c-border);
-
-  .card-title {
-    margin-bottom: 0;
-  }
-
-  .btn {
-    width: auto; // native size, pinned to the end of the header row
-    flex: none;
-  }
-}
-
-.card-toggle {
-  background: none;
-  border: none;
-  color: var(--c-text-dimmest);
-  font-size: 1rem;
-  cursor: pointer;
-  // No line-height override: the UA default (normal) adds symmetric
-  // half-leading so the glyph centers in the button box. line-height: 1
-  // hugged the em box and made the glyph sit below the header's middle.
-  // Vertical padding is 0 because the normal line box already provides
-  // the header row's height (~19px, same as the old lh-1 + padding combo).
-  padding: 0 0.3rem;
-  transition: color 0.15s;
-
-  &:hover {
-    color: var(--c-text-dim);
-  }
-}
-
 // -- Grid -----------------------------------------------------------------------
-.grid-2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1rem;
-  flex-shrink: 0;
-}
-
-.grid-3 {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
-  gap: 1rem;
-  flex-shrink: 0;
-}
 
 @media (max-width: 768px) {
-  .container {
-    flex-direction: column;
-    padding: 0.25rem;
-  }
+  // Phones need the width for the chat input and filter rows: drop the chrome
+  // gutters and let the content sheet run edge to edge. The container owns the
+  // single small gutter around the cards.
+  // A thin frame keeps the theme image visible around the sheet.
+  .chrome-main { padding: 0 var(--a-space-1) var(--a-space-1); }
 
-  .cards-scroll {
-    max-width: none;
-    overflow-y: visible;
-  }
-
-  // Mobile: one full-screen card at a time — StatusCard is mounted on every
-  // view, so .cards-scroll shows only in the status view; .chat-wrapper holds
-  // conditionally-rendered views and can stay generic.
-  #main-app .cards-scroll {
-    display: none;
-  }
-
-  #main-app.view-status .cards-scroll {
-    display: flex;
-    overflow-y: auto;
-    flex: 1;
-    min-height: 0;
-  }
-
-  // status view renders nothing in the chat area — free it from flexing
-  // against .cards-scroll (which it would split 50/50)
-  #main-app.view-status .chat-wrapper {
-    display: none;
-  }
-
-
-  #main-app .chat-wrapper {
-    display: flex;
-  }
+  // One column: a phone cannot split the status page in two.
+  .status-view { grid-template-columns: minmax(0, 1fr); }
 
   .stream-card {
     min-height: 400px;
@@ -1051,40 +367,6 @@ body {
 
   #main-app.view-chat .stream-card .chat-model-row {
     margin-bottom: 0.3rem;
-  }
-
-  // Flush-under-header treatment for the first card of each mobile page
-  #main-app.view-chat .stream-card {
-    border-radius: 0 0 0.75rem 0.75rem;
-    border-color: transparent;
-  }
-
-  #main-app.view-status .cards-scroll .card:first-child {
-    border-radius: 0 0 0.75rem 0.75rem;
-    border-color: transparent;
-  }
-
-  #main-app.view-settings .chat-wrapper .settings-card {
-    border-radius: 0 0 0.75rem 0.75rem;
-    border-color: transparent;
-  }
-
-  #main-app.view-tasks .chat-wrapper .scheduled-card,
-  #main-app.view-issues .chat-wrapper .issues-card,
-  #main-app.view-tools .chat-wrapper .tools-card {
-    border-radius: 0 0 0.75rem 0.75rem;
-    border-color: transparent;
-  }
-
-  #main-app.view-edits .chat-wrapper > .card {
-    border-radius: 0 0 0.75rem 0.75rem;
-    border-color: transparent;
-    padding: 0;
-  }
-
-  #main-app.view-users .chat-wrapper .users-card {
-    border-radius: 0 0 0.75rem 0.75rem;
-    border-color: transparent;
   }
 
   // Smaller chat font on mobile
@@ -1105,14 +387,22 @@ body {
     font-size: 0.7rem;
     padding: 0.5rem 0.6rem;
   }
-}
 
-// Changes card: fill available space, no padding
-// Files + Settings views: hide the Agent/System column entirely so the
-// content spans the full width (mobile rule below already hides it per-view).
-#main-app.view-edits .cards-scroll,
-#main-app.view-settings .cards-scroll {
-  display: none;
+  // Steer + Follow-up do not fit beside the input on a phone: the input takes
+  // the first row and the two actions share the next one.
+  .chat-input-row { flex-wrap: wrap; }
+  .chat-input-row > .chat-input { flex: 1 1 100%; }
+
+  .chat-action-buttons {
+    width: 100%;
+    gap: 0.4rem;
+
+    .chat-send-btn {
+      flex: 1 1 0;
+      min-width: 0;
+      padding: 0.6rem 0.5rem;
+    }
+  }
 }
 
 .edits-card {
@@ -1175,16 +465,6 @@ body {
 
 .files-row.files-matched .files-name {
   color: var(--c-gold-dim);
-}
-
-.search-scan {
-  width: 11px;
-  height: 11px;
-  flex-shrink: 0;
-  border: 2px solid rgba(255, 255, 255, 0.15);
-  border-top-color: var(--c-text-ghost);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
 }
 
 .files-row {
@@ -1258,6 +538,7 @@ body {
 
 .files-row .files-chev {
   width: 0.9rem;
+  font-size: 0.8rem;
   flex-shrink: 0;
   text-align: center;
   color: var(--c-text-dimmer);
@@ -1352,26 +633,7 @@ body {
 .files-editor .monaco-scrollable-element {
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
-}
-
-.files-editor .monaco-scrollable-element {
   touch-action: pan-y;
-}
-
-.files-empty {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--c-text-dimmer);
-  font-size: 0.8rem;
-  padding: 1rem;
-}
-
-.files-empty-sm {
-  color: var(--c-text-dimmer);
-  font-size: 0.72rem;
-  padding: 0.5rem 0.6rem;
 }
 
 .files-error {
@@ -1582,12 +844,9 @@ body {
     border-radius: 0.75rem 0.75rem 0 0;
   }
 
-  // Higher specificity than the later single-class base rules: base
-  // .changes-files (max-height: 35vh) appears later in the file and would win
-  // the cascade otherwise. Desktop gets full remaining height; the 35vh cap
-  // stays for the mobile/stacked layout.
-  .edits-page .files-tree,
-  .edits-page .changes-files {
+  // Desktop gets the full remaining height; the mobile/stacked layout keeps
+  // the capped strip.
+  .edits-page .files-tree {
     grid-area: tree;
     max-height: none;
     min-height: 0;
@@ -1597,10 +856,16 @@ body {
     border-radius: 0 0 0.75rem 0.75rem;
   }
 
-  .files-main,
-  .changes-mods {
+  .files-main {
     grid-area: main;
     overflow: hidden;
+    background: var(--c-surface-2);
+    border: 1px solid var(--c-border);
+    border-radius: 0.75rem;
+  }
+
+  .changes-mods {
+    grid-area: main;
     background: var(--c-surface-2);
     border: 1px solid var(--c-border);
     border-radius: 0.75rem;
@@ -1608,25 +873,6 @@ body {
 }
 
 // -- Stats ----------------------------------------------------------------------
-.stat-value {
-  font-size: 1.75rem;
-  font-weight: 700;
-  color: var(--c-text-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-value-compact {
-  font-size: 1.2rem;
-  font-weight: 700;
-  color: var(--c-text-soft);
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-label {
-  font-size: 0.75rem;
-  color: var(--c-text-faint);
-  margin-top: 0.25rem;
-}
 
 // "estimated" flag + info icon on the usage cost stat
 .est-flag {
@@ -1754,10 +1000,6 @@ body {
     gap: 0.75rem;
     margin-top: 0.5rem;
 
-    .settings-field {
-      flex: 1 1 12rem;
-      min-width: 0;
-    }
   }
 
   // docker.sock opt-in: row layout with standard margin before the workdirs section
@@ -1783,41 +1025,6 @@ body {
 }
 
 // -- Progress Bar ---------------------------------------------------------------
-.progress-bar {
-  height: 0.5rem;
-  background: var(--c-border);
-  border-radius: 0.25rem;
-  overflow: hidden;
-  margin-top: 0.75rem;
-}
-
-.progress-fill {
-  height: 100%;
-  background: linear-gradient(90deg, var(--c-text-faint), var(--c-text-2));
-  transition: width 0.3s ease;
-}
-
-// Context usage bar shown on the Usage header when the section is collapsed
-.usage-header-bar {
-  flex: 1;
-  max-width: 5rem;   // compact bar so the collapsed header stays tidy
-  height: 0.3rem;
-  margin-left: auto;
-  margin-right: 0.75rem;
-  background: var(--c-border);
-  border-radius: 0.2rem;
-  overflow: hidden;
-  // Optical correction: uppercase header text renders ~1px below the flex
-  // box's geometric center (descender space in the line box), making a
-  // geometrically centered bar read as top-shifted.
-  transform: translateY(1px);
-}
-
-.usage-header-bar-fill {
-  height: 100%;
-  background: linear-gradient(90deg, var(--c-text-faint), var(--c-text-2));
-  transition: width 0.3s ease;
-}
 
 // -- Model List -----------------------------------------------------------------
 .model-list {
@@ -1826,68 +1033,6 @@ body {
   gap: 0.25rem;
   overflow-y: auto;
   max-height: 200px;
-}
-
-.model-empty {
-  font-size: 0.75rem;
-  color: var(--c-text-dimmest);
-  font-style: italic;
-}
-
-.model-item {
-  display: flex;
-  align-items: center;
-  padding: 0.35rem 0.6rem;
-  border-radius: 0.4rem;
-  cursor: pointer;
-  font-size: 0.75rem;
-  transition: background 0.1s;
-  gap: 0.5rem;
-  border: 1px solid transparent;
-
-  &:hover {
-    background: var(--c-muted-bg);
-  }
-
-  &.active {
-    background: var(--c-green-tint);
-    border-color: var(--c-green-border);
-  }
-
-  .model-dot {
-    width: 0.4rem;
-    height: 0.4rem;
-    border-radius: 50%;
-    flex-shrink: 0;
-    background: var(--c-text-dimmest);
-  }
-
-  &.active .model-dot {
-    background: var(--c-success);
-  }
-
-  .model-name {
-    color: var(--c-text-dim);
-    flex: 1;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  &.active .model-name {
-    color: var(--c-text);
-    font-weight: 500;
-  }
-
-  .model-provider {
-    color: var(--c-text-dimmer);
-    font-size: 0.65rem;
-    flex-shrink: 0;
-  }
-
-  &.active .model-provider {
-    color: var(--c-success);
-  }
 }
 
 // Agent card: groups Model/Extensions/Tools/Usage as flat subsections.
@@ -1938,105 +1083,28 @@ body {
     letter-spacing: 0.05em;
   }
 
-  .chat-model-wrapper {
-    position: relative;
-  }
-
+  // Plain text until the catalog arrives: an empty picker is worse than no
+  // picker, and the click retries the fetch.
   .chat-model-name {
-    color: var(--c-text-faint);
-    font-weight: 600;
-    background: none;
-    border: none;
     padding: 0;
-    font-size: inherit;
+    border: 0;
+    background: none;
+    color: var(--c-text-faint);
+    font: inherit;
+    font-weight: 600;
     cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.25rem;
-
-    &:hover { color: var(--c-text-muted); }
-
-    .chat-model-provider { color: var(--c-text-dimmer); font-weight: 400; }
-
-    .chat-model-caret {
-      font-size: 0.55rem;
-      color: var(--c-text-dimmer);
-    }
   }
 
-  .chat-model-dropdown {
-    position: absolute;
-    top: calc(100% + 0.35rem);
-    left: 0;
-    background: var(--c-surface);
-    border: 1px solid var(--c-border);
-    border-radius: 0.4rem;
-    padding: 0.25rem;
-    // Widen to content; only truncate when a really long model name would
-    // overflow the viewport
-    min-width: 24rem;
-    max-width: min(90vw, 40rem);
-    width: max-content;
-    max-height: 50vh;
-    overflow-y: auto;
-    z-index: 200;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
-  }
+  // Room for a provider-qualified name without letting the picker eat the row.
+  .chat-model-picker {
+    flex: 0 1 22rem;
+    min-width: 9rem;
 
-  .chat-model-empty {
-    font-size: 0.7rem;
-    color: var(--c-text-dimmest);
-    font-style: italic;
-    padding: 0.35rem 0.5rem;
-  }
-
-  .chat-model-group {
-    padding: 0.35rem 0.5rem 0.1rem;
-    font-size: 0.55rem;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    color: var(--c-text-dimmest);
-  }
-
-  // Dropdown items reuse the model-list look
-  .chat-model-item {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.35rem 0.5rem;
-    border-radius: 0.3rem;
-    cursor: pointer;
-    font-size: 0.7rem;
-
-    &:hover { background: var(--c-surface-3); }
-
-    .model-dot {
-      width: 0.45rem;
-      height: 0.45rem;
-      border-radius: 50%;
-      background: var(--c-text-dimmest);
-      flex-shrink: 0;
-    }
-
-    .model-name {
-      color: var(--c-text-muted);
-      font-weight: 500;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-    }
-
-    .model-provider {
-      margin-left: auto;
-      color: var(--c-text-dimmer);
-      font-size: 0.6rem;
-      flex-shrink: 0;
-    }
-
-    &.active {
-      .model-dot { background: var(--c-success); }
-      .model-name { color: var(--c-text); }
-      .model-provider { color: var(--c-success); }
+    > .chat-model-toggle {
+      justify-content: flex-start;
+      width: 100%;
+      min-width: 0;
+      font-size: 0.7rem;
     }
   }
 
@@ -2081,31 +1149,16 @@ body {
   display: flex;
   gap: 0.4rem;
   flex-shrink: 0;
+  align-items: center;
+  // The action group ends the header row.
+  margin-left: auto;
 }
 
-.stream-toggle {
-  font-size: 0.6rem;
-  padding: 0.15rem 0.5rem;
-  border-radius: 0.75rem;
-  border: 1px solid var(--c-border-2);
-  background: transparent;
-  color: var(--c-text-dimmer);
-  cursor: pointer;
-  font-family: inherit;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  transition: all 0.15s;
+// Search sits apart from the filter toggles: an aurora icon button, no label.
+.stream-search-btn {
+  flex-shrink: 0;
 
-  &:hover {
-    border-color: var(--c-text-dimmer);
-    color: var(--c-text-faint);
-  }
-
-  &.active {
-    background: var(--c-border);
-    border-color: var(--c-text-dimmer);
-    color: var(--c-text-2);
-  }
+  i { font-size: 0.8rem; }
 }
 
 // -- Stream Box -----------------------------------------------------------------
@@ -2741,29 +1794,6 @@ body {
   }
 }
 
-.scroll-down-btn {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  z-index: 1;
-  display: block;
-  width: 100%;
-  padding: 0.4rem 0;
-  background: var(--c-success-bg);
-  border: 1px solid var(--c-success-border);
-  border-radius: 0.5rem;
-  color: var(--c-success);
-  font-size: 0.75rem;
-  font-family: inherit;
-  cursor: pointer;
-  transition: background 0.15s;
-
-  &:hover {
-    background: var(--c-green-border);
-  }
-}
-
 .chat-input {
   flex: 1;
   background: var(--c-input-bg);
@@ -2898,20 +1928,21 @@ body {
   flex-shrink: 0;
 }
 
-.chat-steer-btn {
-  background: var(--c-purple-deepest) !important;
-  border-color: var(--c-purple-deep) !important;
-}
+// Abort is a destructive action: the danger tint, not a second neutral block.
+.chat-abort-btn {
+  background: var(--c-danger-bg);
+  border-color: var(--c-danger-border);
+  color: var(--c-danger);
 
-.chat-followup-btn {
-  background: var(--c-accent-dim) !important;
-  border-color: var(--c-blue-strong) !important;
+  &:hover { border-color: var(--c-danger); }
 }
 
 // Both use "dark pill" backgrounds in every theme — text stays light.
 .chat-steer-btn,
 .chat-followup-btn {
-  color: var(--c-white) !important;
+  background: var(--c-accent-dim);
+  border-color: var(--c-blue-strong);
+  color: var(--c-white);
 }
 
 // -- Tools ----------------------------------------------------------------------
@@ -2936,22 +1967,6 @@ body {
   gap: 0.5rem;
 }
 
-@keyframes pulse-dot {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.5; transform: scale(0.8); }
-}
-
-// Running indicator next to an active tool: pulsing amber dot (matches
-// the app's other running/pending indicators)
-.tool-active-dot {
-  width: 0.5rem;
-  height: 0.5rem;
-  flex-shrink: 0;
-  border-radius: 50%;
-  background: var(--c-amber);
-  animation: pulse-dot 1.5s ease-in-out infinite;
-}
-
 @keyframes spin { to { transform: rotate(360deg); } }
 
 .recent-tools {
@@ -2964,41 +1979,6 @@ body {
   }
 }
 
-.recent-tools-title {
-  font-size: 0.65rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--c-text-dimmest);
-  margin-bottom: 0.35rem;
-}
-
-.recent-tool-item {
-  font-size: 0.75rem;
-  padding: 0.2rem 0;
-  color: var(--c-muted);
-}
-
-.recent-tool-header {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.recent-tool-dot {
-  width: 0.35rem;
-  height: 0.35rem;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.recent-tool-ok  { background: var(--c-success); }
-.recent-tool-err { background: var(--c-danger); }
-.recent-tool-name { color: var(--c-text-2); }
-
-.recent-tool-cmd-wrap {
-  margin-left: 0.85rem;
-}
-
 .tool-cmd {
   font-family: 'SF Mono', 'Fira Code', monospace;
   font-size: 0.7rem;
@@ -3007,157 +1987,15 @@ body {
   word-break: break-all;
 }
 
-.tool-cmd-active {
-  color: var(--c-muted);
-}
-
-.tool-cmd-truncated {
-  cursor: pointer;
-
-  &:hover {
-    color: var(--c-text-muted);
-  }
-}
-
 .tool-cmd.expanded {
   white-space: pre-wrap;
 }
 
 // -- Extensions -----------------------------------------------------------------
-.ext-item {
-  margin-bottom: 0.6rem;
-}
-
-.ext-header {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-
-  // Status badge hugs the right edge, just before the chevron
-  .badge { margin-left: auto; }
-
-  &.ext-clickable {
-    cursor: pointer;
-
-    &:hover {
-      opacity: 0.8;
-    }
-  }
-}
-
-.ext-name {
-  font-size: 0.8rem;
-  color: var(--c-text-dim);
-  font-weight: 500;
-}
-
-.ext-chevron {
-  font-size: 0.65rem;
-  color: var(--c-text-dimmest);
-  // No margin-left:auto here — the badge's margin-left:auto already pushes
-  // both to the right; two auto margins would split the free space and
-  // center the badge.
-}
-
-.ext-empty {
-  font-size: 0.8rem;
-  color: var(--c-text-dimmest);
-  font-style: italic;
-}
-
-.ext-error-detail {
-  margin-top: 0.8rem;
-  padding: 0.5rem;
-  background: var(--c-danger-bg);
-  border-radius: 0.5rem;
-  font-size: 0.8rem;
-}
-
-.ext-error-label {
-  color: var(--c-danger);
-  font-weight: 500;
-  margin-right: 0.3rem;
-}
-
-.ext-error-message {
-  color: var(--c-danger-bright);
-  word-break: break-word;
-}
 
 // Extension detail sections (generic list-of-objects view)
-.ext-section {
-  margin-top: 0.8rem;
-}
-
-.ext-section-header {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--c-text-faint);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-bottom: 0.4rem;
-  padding-bottom: 0.3rem;
-  border-bottom: 1px solid var(--c-border);
-}
-
-.ext-section-empty {
-  color: var(--c-text-dimmer);
-  font-size: 0.75rem;
-  font-style: italic;
-}
-
-.ext-section-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  max-height: 300px;
-  overflow-y: auto;
-}
-
-.ext-section-item {
-  background: var(--c-surface);
-  border-radius: 0.4rem;
-  padding: 0.4rem 0.5rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.15rem;
-}
-
-.ext-section-field {
-  display: flex;
-  justify-content: space-between;
-  gap: 0.6rem;
-  font-size: 0.7rem;
-  min-width: 0;
-}
-
-.ext-section-field-key {
-  color: var(--c-text-dimmer);
-  flex-shrink: 0;
-}
-
-.ext-section-field-val {
-  color: var(--c-text-muted);
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  word-break: break-all;
-  min-width: 0;
-  text-align: right;
-}
 
 // -- Modals ---------------------------------------------------------------------
-.modal-overlay {
-  display: none;
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  z-index: 1000;
-  justify-content: center;
-  align-items: center;
-
-  &.open {
-    display: flex;
-  }
-}
 
 // Slash-command /help modal: reuse the shared modal chrome (overlay, box,
 // title), with a command list body.
@@ -3222,75 +2060,8 @@ body {
   }
 }
 
-.modal {
-  background: var(--c-surface-2);
-  border: 1px solid var(--c-border-2);
-  border-radius: 0.75rem;
-  width: 90%;
-  max-width: 500px;
-  max-height: 80vh;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--c-border);
-
-  h3 {
-    font-size: 0.85rem;
-    font-weight: 600;
-    color: var(--c-text);
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
-  }
-}
-
-.modal-header-logo {
-  height: 1.2em;
-  width: auto;
-}
-
-.modal-close {
-  background: none;
-  border: none;
-  color: var(--c-text-ghost-2);
-  font-size: 1.2rem;
-  cursor: pointer;
-  padding: 0.2rem 0.4rem;
-  line-height: 1;
-
-  &:hover { color: var(--c-text-2); }
-}
-
-.modal-body {
-  padding: 0.75rem 1rem;
-  overflow-y: auto;
-  font-size: 0.75rem;
-  color: var(--c-muted);
-}
-
 .modal-status {
   max-width: 360px;
-}
-
-.modal-logo {
-  display: flex;
-  justify-content: center;
-  margin-top: 1.5rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--c-border);
-  color: var(--c-text-dimmest);
-
-  svg {
-    width: 100px;
-    height: 100px;
-  }
 }
 
 .modal-session {
@@ -3318,11 +2089,13 @@ body {
 }
 
 // Chat history search modal
+// Width comes from the modal (`.modal-lg`); a min-width here pushed the body
+// past the modal's edges and clipped the input against the rounded corner.
 .chat-search-body {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  min-width: min(90vw, 42rem);
+  min-height: 0;
 }
 
 .chat-search-kinds {
@@ -3401,10 +2174,6 @@ body {
 }
 
 .models-default-badge,
-.model-default-badge {
-  color: var(--c-accent);
-  font-weight: 600;
-}
 
 .models-set-default {
   background: none;
@@ -3541,7 +2310,6 @@ body {
   min-height: 0;
 }
 
-
 .modal-section {
   font-size: 0.7rem;
   text-transform: uppercase;
@@ -3566,603 +2334,7 @@ body {
   color: var(--c-text-2);
 }
 
-.modal-user-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 0.5rem;
-  margin-bottom: 0.75rem;
-}
-
-.settings-btn-wrapper {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.settings-tooltip {
-  position: absolute;
-  bottom: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  background: var(--c-border);
-  color: var(--c-text-muted);
-  font-size: 0.7rem;
-  padding: 0.3rem 0.5rem;
-  border-radius: 0.3rem;
-  white-space: nowrap;
-  pointer-events: none;
-  margin-bottom: 0.3rem;
-  // Hidden by default; revealed on hover of the wrapper (below).
-  opacity: 0;
-  transition: opacity 0.15s ease;
-}
-
-.settings-btn-wrapper:hover .settings-tooltip,
-.settings-btn-wrapper:focus-within .settings-tooltip {
-  opacity: 1;
-}
-
-// -- Settings Page ---------------------------------------------------------
-.settings-page {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  max-width: 600px;
-  margin: 0 auto;
-  padding: 1.5rem;
-  overflow-y: auto;
-}
-
-
-.settings-loading,
-.settings-empty {
-  color: var(--c-muted);
-  font-size: 0.9rem;
-  text-align: center;
-  padding: 2rem;
-}
-
-.settings-error {
-  background: var(--c-danger-bg);
-  color: var(--c-danger);
-  padding: 0.75rem;
-  border-radius: 0.5rem;
-  margin-bottom: 1rem;
-  font-size: 0.85rem;
-}
-
-.settings-saved {
-  background: var(--c-success-bg);
-  color: var(--c-success);
-  padding: 0.75rem;
-  border-radius: 0.5rem;
-  margin: 0 0 1rem;
-  font-size: 0.85rem;
-}
-
-// Final compaction prompt preview (Settings > Chat)
-.settings-summary-prompt {
-  margin-top: 0.5rem;
-}
-
-.settings-summary-toggle {
-  margin: 0;
-}
-
-.modal-compaction-prompt {
-  width: 90%;
-  max-width: 900px;
-}
-
-.settings-summary-label {
-  font-size: 0.8rem;
-  font-weight: 600;
-  color: var(--c-text-muted);
-  margin: 0.5rem 0 0.25rem;
-}
-
-.modal-compaction-prompt .modal-body {
-  overflow-y: auto;
-}
-
-.settings-summary-text {
-  background: var(--c-surface-2);
-  border: 1px solid var(--c-border);
-  border-radius: 0.5rem;
-  padding: 0.5rem;
-  max-height: 16rem;
-  overflow: auto;
-  font-size: 0.75rem;
-  white-space: pre-wrap;
-  word-break: break-word;
-  margin: 0;
-}
-
-.settings-section {
-  background: var(--c-surface);
-  border-radius: 0.75rem;
-  // Standard content-box padding (0.5rem, like the table row cards on the
-  // other pages) — was 1rem, which stacked with .settings-layout's page
-  // padding to twice the content inset of every other page.
-  padding: 0.5rem;
-}
-
-.settings-section-title {
-  font-size: 0.9rem;
-  font-weight: 600;
-  color: var(--c-text-muted);
-}
-
-// Title row with trailing action button (Add MCP Server, Update available
-// models) — title left, native-width button pushed to the end.
-.settings-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  margin: 0 0 1rem 0;
-  padding-bottom: 0.5rem;
-  border-bottom: 1px solid var(--c-border);
-
-  .btn {
-    width: auto;
-    flex: none;
-  }
-
-  .settings-section-title {
-    margin: 0;
-    padding: 0;
-    border: none;
-  }
-}
-
-.settings-section-fields {
-  display: flex;
-  flex-direction: column;
-  gap: 1rem;
-}
-
-.settings-field {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-}
-
-.settings-field-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.settings-label {
-  font-size: 0.8rem;
-  color: var(--c-text-soft);
-}
-
-.settings-description {
-  font-size: 0.7rem;
-  color: var(--c-text-dimmer);
-}
-
-.settings-input {
-  background: var(--c-muted-bg);
-  border: 1px solid var(--c-border-2);
-  border-radius: 0.4rem;
-  padding: 0.5rem 0.75rem;
-  color: var(--c-text-2);
-  font-size: 0.85rem;
-  font-family: 'SF Mono', 'Fira Code', monospace;
-
-  &:focus {
-    outline: none;
-    border-color: var(--c-text-dimmer);
-  }
-
-  &::placeholder {
-    color: var(--c-text-dimmest);
-  }
-}
-
-.settings-toggle {
-  position: relative;
-  display: inline-block;
-  width: 36px;
-  height: 20px;
-  cursor: pointer;
-
-  input {
-    opacity: 0;
-    width: 0;
-    height: 0;
-  }
-}
-
-.settings-packages {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-  margin-top: 0.25rem;
-}
-
-// (models-update-btn: sizing now shared via .btn-row)
-
-
-// ── Shared tabular-data table (Users, Tasks, tokens, Models catalog, …) ──
-// Desktop: scroll horizontally INSIDE the wrapper when content doesn't fit
-// (bootstrap-style). Mobile (≤768px): rows collapse into labeled cards —
-// every td renders attr(data-label) before its value.
-.table-responsive {
-  overflow-x: auto;
-  margin-top: 0.35rem;
-}
-
-// Tables inside cards: only vertical rhythm — horizontal spacing comes
-// from the card's own padding (content must stay flush with the header).
-.card .table-responsive {
-  margin: 0.5rem 0;
-  width: auto;
-}
-
-.data-table {
-  border-collapse: collapse;
-  font-size: 0.75rem;
-  width: 100%;
-
-  th, td {
-    padding: 0.3rem 0.55rem;
-    text-align: left;
-    border-bottom: 1px solid var(--c-border);
-  }
-
-  th {
-    color: var(--c-text);
-    font-weight: 600;
-    white-space: nowrap;
-  }
-
-  td input[type='checkbox'] {
-    accent-color: var(--c-accent, var(--c-info));
-    display: block;
-  }
-
-  td .settings-input {
-    padding: 0.25rem 0.4rem;
-    font-size: 0.75rem;
-  }
-
-  tbody tr {
-    // hovered or being edited (clicked = focus inside)
-    &:hover, &:focus-within {
-      background: rgba(255, 255, 255, 0.06);
-    }
-
-    &.enabled {
-      border-color: var(--c-accent-alt);
-    }
-  }
-
-  // Mobile: rows become cards; each td a labeled field row (data-label)
-  @media (max-width: 768px) {
-    border-collapse: separate;
-
-    thead { display: none; }
-
-    tbody tr {
-      display: block;
-      margin-bottom: 0.5rem;
-      border: 1px solid var(--c-border);
-      border-radius: 6px;
-      padding: 0.35rem 0.5rem;
-    }
-
-    td {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap; // long value/action rows wrap instead of overflowing
-      min-width: 0;
-      gap: 0.5rem;
-      white-space: normal; // card mode: let long values wrap (rows set nowrap)
-      border-bottom: 1px solid var(--c-muted-bg);
-      padding: 0.3rem 0;
-
-      > * { min-width: 0; } // ellipsis children can shrink
-
-      // Action cells: buttons packed at the end with the standard gap;
-      // the ::before label stays left via auto margin (no space-between spread)
-      &.data-table-actions {
-        justify-content: flex-end;
-        gap: 0.5rem;
-        flex-wrap: wrap; // a full button row must never force horizontal scroll
-
-        &::before { margin-right: auto; }
-      }
-
-      // colSpan cells (nested runs tables, detail lists) fill the card width
-      &[colspan] {
-        display: block;
-        padding: 0.35rem 0;
-        width: 100%;
-      }
-      .table-responsive { margin-top: 0; }
-
-      &:last-child { border-bottom: none; }
-
-      &[data-label]::before {
-        content: attr(data-label);
-        color: var(--c-text-faint);
-        font-weight: 600;
-        white-space: nowrap;
-      }
-
-      // Task view: long names/schedules/scripts wrap inside the card instead
-      // of forcing the whole table to scroll horizontally.
-      .scheduled-task-name,
-      .scheduled-task-schedule {
-        white-space: normal;
-        overflow-wrap: anywhere;
-      }
-
-      // The Task field stacks (label / name / details) so the task's own
-      // details read as part of its card, not as a detached block.
-      &.scheduled-task-cell {
-        flex-direction: column;
-        align-items: flex-start;
-        justify-content: flex-start;
-        gap: 0.15rem;
-      }
-    }
-  }
-}
-
-// Models catalog specifics (data-table base + per-column quirks)
-.models-table {
-  .models-table-name {
-    max-width: 22rem;
-    overflow-wrap: anywhere;
-    color: var(--c-text-dim);
-    font-family: 'SF Mono', 'Fira Code', monospace;
-  }
-
-  .models-table-provider {
-    color: var(--c-text-dim);
-    font-family: 'SF Mono', 'Fira Code', monospace;
-    white-space: nowrap;
-  }
-
-  // Full provider/model-id, one click selects it whole (user-select: all)
-  .models-table-id code {
-    display: inline-block;
-    font-family: 'SF Mono', 'Fira Code', monospace;
-    color: var(--c-text);
-    white-space: nowrap;
-    user-select: all;
-    cursor: text;
-  }
-
-  tr.enabled .models-table-name { color: var(--c-text); }
-
-  @media (max-width: 768px) {
-    .models-table-name {
-      max-width: none;
-      color: var(--c-text);
-      font-size: inherit;
-    }
-  }
-}
-
-.settings-package-item {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  cursor: pointer;
-  font-size: 0.8125rem;
-
-  input[type='checkbox'] {
-    accent-color: var(--c-accent, var(--c-info));
-  }
-}
-
-.settings-package-name {
-  font-family: var(--font-mono, monospace);
-  font-size: 0.75rem;
-  word-break: break-all;
-}
-
-.settings-toggle-slider {
-  position: absolute;
-  inset: 0;
-  background: var(--c-border-2);
-  border-radius: 10px;
-  transition: background 0.2s;
-
-  &::before {
-    content: '';
-    position: absolute;
-    width: 16px;
-    height: 16px;
-    left: 2px;
-    bottom: 2px;
-    background: var(--c-text-muted);
-    border-radius: 50%;
-    transition: transform 0.2s;
-  }
-}
-
-.settings-toggle input:checked + .settings-toggle-slider {
-  background: var(--c-success);
-
-  &::before {
-    transform: translateX(16px);
-  }
-}
-
-// -- Settings: side menu layout ---------------------------------------------
-// Desktop: category list as a sidebar next to the active section's fields.
-// Mobile: the list collapses to a dropdown select above the content.
-.settings-layout {
-  display: flex;
-  flex: 1;
-  gap: 0.75rem;
-  // Flush with the card: .card already provides the padding — the layout
-  // must not add its own on top of it.
-  padding: 0;
-  min-height: 0;
-  align-items: flex-start;
-}
-
-.settings-side {
-  width: 11rem;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  position: sticky;
-  top: 0.5rem;
-}
-
-.settings-menu-select {
-  display: none;
-  width: 100%;
-  height: 2rem;
-  background: var(--c-surface);
-  color: var(--c-text-2);
-  font-size: 0.8rem;
-  font-weight: 400;
-  font-family: inherit;
-  padding: 0 1.6rem 0 0.55rem; // right room for the custom caret
-  appearance: none;
-  border: 1px solid var(--c-accent);
-  border-radius: 0.4rem;
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
-  cursor: pointer;
-
-  // Native select lacks a visible caret on dark backgrounds — draw one
-  background-image: linear-gradient(45deg, transparent 50%, var(--c-muted) 50%),
-    linear-gradient(135deg, var(--c-muted) 50%, transparent 50%);
-  background-position: calc(100% - 0.85rem) center, calc(100% - 0.55rem) center;
-  background-size: 0.3rem 0.3rem, 0.3rem 0.3rem;
-  background-repeat: no-repeat;
-  background-color: var(--c-surface);
-
-  &:focus {
-    outline: none;
-    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 0 0 2px rgba(59, 110, 165, 0.4);
-  }
-}
-
-.settings-menu {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-}
-
-.settings-menu-btn {
-  text-align: left;
-  background: transparent;
-  border: 1px solid var(--c-border);
-  color: var(--c-muted);
-  font-size: 0.8rem;
-  font-weight: 500;
-  border-radius: 0.4rem;
-  padding: 0.45rem 0.6rem;
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s;
-
-  &:hover {
-    color: var(--c-text-muted);
-    background: var(--c-surface-3);
-  }
-
-  &.active {
-    background: var(--c-border);
-    color: var(--c-text);
-    border-color: var(--c-border-2);
-  }
-}
-
-.settings-save-btn {
-  margin-top: 0.25rem;
-}
-
-.settings-content {
-  flex: 1;
-  min-width: 0;
-}
-
-// Inputs on the settings page fill the content width
-// (:where keeps specificity 0 so component overrides still win).
-:where(.settings-content) :where(input[type='text'], input[type='password'], input[type='number'], input[type='email'], textarea, select) {
-  width: 100%;
-}
-
-@media (max-width: 768px) {
-  .settings-layout {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .settings-side {
-    width: 100%;
-    position: static;
-  }
-
-  // Mobile: dropdown replaces the category list
-  .settings-menu-select { display: block; }
-  .settings-menu { display: none; }
-
-  // The selected section scrolls inside the card while the category dropdown
-  // and the Save button stay pinned above it — long sections no longer push
-  // the save action below the fold.
-  #main-app.view-settings .chat-wrapper .settings-card {
-    display: flex;
-    flex-direction: column;
-  }
-
-  #main-app.view-settings .settings-layout {
-    flex: 1;
-    min-height: 0;
-  }
-
-  #main-app.view-settings .settings-content {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-  }
-}
-
 // -- Sortable List ----------------------------------------------------------
-
-.sortable-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-}
-
-.sortable-list-item {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  background: var(--c-surface);
-  border: 1px solid var(--c-border);
-  border-radius: 0.4rem;
-  padding: 0.3rem 0.4rem;
-  transition: opacity 0.15s;
-
-  &:hover {
-    border-color: var(--c-border-2);
-  }
-
-  &.dragging {
-    opacity: 0.4;
-  }
-
-  &.drag-over {
-    border-color: var(--c-info);
-    box-shadow: 0 -2px 0 0 var(--c-info);
-  }
-}
 
 .settings-ig-toggle {
   display: flex;
@@ -4177,79 +2349,6 @@ body {
   input { accent-color: var(--c-accent); cursor: pointer; }
 }
 
-.sortable-list.touch-active {
-  .sortable-list-item {
-    touch-action: none;
-  }
-}
-
-.sortable-list-drag-handle {
-  cursor: grab;
-  color: var(--c-text-dimmest);
-  font-size: 0.9rem;
-  user-select: none;
-  flex-shrink: 0;
-  line-height: 1;
-
-  &:active {
-    cursor: grabbing;
-  }
-}
-
-.sortable-list-input {
-  flex: 1;
-  background: transparent;
-  border: none;
-  color: var(--c-text-muted);
-  font-size: 0.85rem;
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  outline: none;
-  min-width: 0;
-
-  &:disabled {
-    opacity: 0.5;
-  }
-}
-
-.sortable-list-remove {
-  background: none;
-  border: none;
-  color: var(--c-text-dimmer);
-  cursor: pointer;
-  font-size: 0.8rem;
-  padding: 0.2rem;
-  flex-shrink: 0;
-  line-height: 1;
-
-  &:hover:not(:disabled) {
-    color: var(--c-danger);
-  }
-
-  &:disabled {
-    opacity: 0.3;
-    cursor: default;
-  }
-}
-
-.sortable-list-add {
-  display: flex;
-  flex-direction: column;
-  gap: 0.4rem;
-  margin-top: 0.2rem;
-
-  .sortable-list-input {
-    width: 100%;
-    background: var(--c-surface);
-    border: 1px solid var(--c-border);
-    border-radius: 0.4rem;
-    padding: 0.3rem 0.4rem;
-
-    &:focus {
-      border-color: var(--c-info);
-    }
-  }
-}
-
 .sortable-list-add-btn {
   align-self: flex-start;
   touch-action: manipulation;
@@ -4257,176 +2356,18 @@ body {
   position: relative;
 }
 
-.modal-detail-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 0.35rem 0;
-  border-bottom: 1px solid var(--c-muted-bg);
-
-  &:last-child { border-bottom: none; }
-}
-
-.modal-detail-key {
-  color: var(--c-text-dimmer);
-  flex-shrink: 0;
-  margin-right: 1rem;
-}
-
-.modal-detail-val {
-  color: var(--c-text-dim);
-  font-family: 'SF Mono', 'Fira Code', monospace;
-  font-size: 0.7rem;
-  word-break: break-all;
-  text-align: right;
-}
-
 // -- Buttons --------------------------------------------------------------------
 // -- Buttons --------------------------------------------------------------------
 // Base button: all variants inherit these shared properties. Default
 // palette matches the chat send button (gray) — variants override colours.
-.btn {
-  width: 100%;
-  padding: 0.6rem;
-  font-size: 0.85rem;
-  font-family: inherit;
-  font-weight: 500;
-  border-radius: 0.5rem;
-  cursor: pointer;
-  transition: all 0.15s;
-  border: 1px solid var(--c-border-2);
-  background: var(--c-border);
-  color: var(--c-text-2);
-
-  &:hover:not(:disabled) {
-    background: var(--c-border-2);
-    border-color: var(--c-text-dimmer);
-  }
-
-  &:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-}
 
 // Width utility: opt out of .btn's width: 100% without changing the size
-.btn-w-auto {
-  width: auto;
-}
 
 // Button group: vertical stack with automatic spacing between siblings
-.btn-group {
-  display: flex;
-  flex-direction: column;
-
-  .btn:not(:first-child) {
-    margin-top: 0.5rem;
-  }
-}
 
 // Sizes — .btn is a full-width block button; inline buttons need one of these.
 // .btn-row = default inline size (toolbars, action rows), .btn-sm = dense
 // (table rows, list item actions). Colour variants below apply to any size.
-.btn-row {
-  width: auto;
-  flex: none;
-  padding: 0.4rem 0.9rem;
-  font-size: 0.8rem;
-  white-space: nowrap;
-}
-
-.btn-sm {
-  width: auto;
-  flex: none;
-  padding: 0.25rem 0.55rem;
-  font-size: 0.7rem;
-  white-space: nowrap;
-}
-
-.btn-default {
-  background: var(--c-surface-2);
-  border-color: var(--c-border-2);
-  color: var(--c-muted);
-
-  &:hover:not(:disabled) {
-    background: var(--c-border);
-    color: var(--c-text-dim);
-  }
-}
-
-.btn-abort {
-  background: var(--c-gold-bg-3);
-  border-color: var(--c-gold-border);
-  color: var(--c-warning);
-
-  &:hover:not(:disabled) {
-    background: var(--c-gold-bg);
-    border-color: var(--c-warning);
-    color: var(--c-warning-bright);
-  }
-}
-
-.btn-compact {
-  background: var(--c-accent-deep);
-  border-color: var(--c-accent-border);
-  color: var(--c-info);
-
-  &:hover:not(:disabled) {
-    background: var(--c-accent-dim);
-    border-color: var(--c-info);
-    color: var(--c-info-bright);
-  }
-}
-
-.btn-primary {
-  background: var(--c-success-bg);
-  border-color: var(--c-green-border);
-  color: var(--c-success);
-
-  &:hover:not(:disabled) {
-    background: var(--c-green-border);
-    border-color: var(--c-success);
-    color: var(--c-success-bright);
-  }
-}
-
-.btn-info {
-  background: var(--c-blue-bg);
-  border-color: var(--c-accent-dim);
-  color: var(--c-info);
-
-  &:hover:not(:disabled) {
-    background: var(--c-accent-dim);
-    border-color: var(--c-info);
-    color: var(--c-info-bright);
-  }
-}
-
-.btn-danger {
-  background: var(--c-danger-bg);
-  border-color: var(--c-danger-border);
-  color: var(--c-danger);
-
-  &:hover:not(:disabled) {
-    background: var(--c-danger-border);
-    border-color: var(--c-danger);
-    color: var(--c-danger-bright);
-  }
-}
-
-.btn-warning {
-  background: var(--c-warning-bg);
-  border-color: var(--c-warning);
-  color: var(--c-warning);
-
-  &:hover:not(:disabled) {
-    background: var(--c-warning);
-    color: var(--c-warning-bg);
-  }
-}
-
-.btn.hidden {
-  display: none;
-}
 
 // -- Session Modal ---------------------------------------------------------------
 .session-current {
@@ -4516,12 +2457,6 @@ body {
   word-break: break-all;
 }
 
-.session-current-name {
-  font-size: 0.7rem;
-  color: var(--c-muted);
-  margin-top: 0.2rem;
-}
-
 .session-empty {
   font-size: 0.75rem;
   color: var(--c-text-dimmest);
@@ -4583,10 +2518,7 @@ body {
   }
 }
 
-.session-pin-toggle svg {
-  height: 0.9rem;
-  width: 0.675rem;
-}
+.session-pin-toggle i { font-size: 0.8rem; }
 .session-pin-toggle.pinned { color: var(--c-warning); }
 
 .session-item-content {
@@ -4620,14 +2552,6 @@ body {
   font-weight: 500;
 }
 
-.session-active-dot {
-  width: 0.4rem;
-  height: 0.4rem;
-  border-radius: 50%;
-  background: var(--c-success);
-  flex-shrink: 0;
-}
-
 .session-item-time {
   font-size: 0.65rem;
   color: var(--c-text-dimmest);
@@ -4642,16 +2566,10 @@ body {
   word-break: break-all;
 }
 
-.session-item-active-label {
-  font-size: 0.6rem;
-  color: var(--c-success);
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  margin-top: 0.15rem;
-}
-
 // -- Main App -------------------------------------------------------------------
+// Full height: aurora's .chrome--pinned is a percentage chain.
 #root {
+  height: 100%;
   display: flex;
   flex-direction: column;
   flex: 1;
@@ -4678,12 +2596,6 @@ body {
     width: auto; // native size, pinned to the end of the header row
     flex: none;
   }
-}
-
-.scheduled-error {
-  color: var(--c-danger-strong);
-  font-size: 0.8rem;
-  margin: 0.5rem 0;
 }
 
 // Search + sort row above the task table
@@ -4718,13 +2630,6 @@ body {
 .scheduled-empty {
   color: var(--c-text-dimmer);
   font-size: 0.8rem;
-  padding: 0.625rem 0;
-}
-
-.scheduled-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
   padding: 0.625rem 0;
 }
 
@@ -4788,7 +2693,6 @@ body {
     margin-left: 0.5rem;
   }
 }
-
 
 .scheduled-task-detail {
   font-size: 0.68rem;
@@ -4862,10 +2766,9 @@ body {
   gap: 1rem;
 }
 
-.scheduled-form textarea.settings-input,
-textarea.settings-input {
+.scheduled-form textarea,
+textarea {
   resize: vertical;
-  min-height: 2.5rem;
 }
 
 .scheduled-cron-error {
@@ -4939,200 +2842,35 @@ textarea.settings-input {
 }
 
 // -- Changes tab -----------------------------------------------------------
-
-.changes-files {
+// The file tree is a capped strip above the diff-history list; on desktop the
+// grid gives it the full column instead.
+.changes-tree {
   flex-shrink: 0;
   max-height: 35vh;
-  display: flex;
-  flex-direction: column;
   border-bottom: 1px solid var(--c-border);
 }
 
-.changes-files-bar {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  padding: 0.4rem 0.5rem;
-  border-bottom: 1px solid var(--c-muted-bg);
-  flex-shrink: 0;
+@media (min-width: 769px) {
+  .changes-tree { max-height: none; border-bottom: none; }
 }
 
-.changes-files-bar .changes-search {
-  flex: 1;
-  margin: 0;
-}
-
-.changes-files-bar .changes-count {
-  border: none;
-  padding: 0;
-  flex-shrink: 0;
-}
-
-.changes-files-list {
-  flex: 1;
-  overflow-y: auto;
-  min-height: 0;
-}
-
-.changes-file-count {
-  background: var(--c-border);
-  color: var(--c-text-ghost);
-  font-size: 0.6rem;
-  padding: 0.05rem 0.3rem;
-  border-radius: 0.5rem;
-  flex-shrink: 0;
-  margin-left: 0.4rem;
-}
-
-.changes-count {
-  font-size: 0.65rem;
-  color: var(--c-text-dimmer);
-  flex-shrink: 0;
-}
-
-.changes-search {
-  background: var(--c-surface);
-  border: 1px solid var(--c-border);
-  border-radius: 0.35rem;
-  color: var(--c-text);
-  font-size: 0.75rem;
-  padding: 0.35rem 0.5rem;
-  outline: none;
-}
-
-.changes-search:focus {
-  border-color: var(--c-text-dimmest);
-}
-
-.changes-search::placeholder {
-  color: var(--c-text-dimmer);
-}
-
+// The change history pane: a scrolling card of aurora .list rows. Each row is
+// the change header; the selected row carries its diff underneath.
 .changes-mods {
   flex: 1;
   min-height: 0;
-  overflow-y: auto;
-}
-
-.changes-mod {
-  border-bottom: 1px solid var(--c-muted-bg);
-}
-
-.changes-mod-header {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-  padding: 0.4rem 0.6rem;
-  cursor: pointer;
-}
-
-.changes-mod.selected > .changes-mod-header {
-  background: var(--c-accent-dim);
-}
-
-.changes-mod-header:hover {
-  background: var(--c-surface-3);
-}
-
-.changes-mod-tool {
-  font-size: 0.62rem;
-  color: var(--c-text-ghost);
-  background: var(--c-surface-3);
-  padding: 0.1rem 0.3rem;
-  border-radius: 0.2rem;
-}
-
-.changes-mod-time {
-  font-size: 0.62rem;
-  color: var(--c-text-dimmer);
-  margin-left: auto;
-}
-
-.changes-mod-chevron {
-  color: var(--c-text-dimmer);
-  font-size: 0.7rem;
-  flex-shrink: 0;
-  width: 1rem;
-  text-align: center;
-}
-
-.changes-mod-diff {
-  padding: 0 0.6rem 0.5rem;
-  font-size: 0.7rem;
-}
-
-.changes-badge {
-  font-size: 0.6rem;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  padding: 0.1rem 0.35rem;
-  border-radius: 0.2rem;
-  flex-shrink: 0;
-}
-
-.changes-badge-modified {
-  // unified with git-status coloring (Repositories view): modified = orange
-  background: var(--c-brown-bg);
-  color: var(--c-gold-dim);
-}
-
-.changes-badge-created {
-  background: var(--c-green-deep);
-  color: var(--c-success);
-}
-
-.changes-badge-deleted {
-  background: var(--c-danger-deep);
-  color: var(--c-danger);
-}
-
-.changes-empty {
-  padding: 2rem;
-  text-align: center;
-  color: var(--c-text-dimmer);
-  font-size: 0.8rem;
-}
-
-.changes-empty-detail {
-  flex: 1;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 0.5rem;
+  overflow-y: auto;
+  padding: 0.5rem;
 }
 
-.changes-empty-icon {
-  font-size: 2rem;
-}
-
-.changes-empty-sm {
-  padding: 0.6rem;
-  text-align: center;
-  color: var(--c-text-dimmest);
-  font-size: 0.72rem;
-}
-
-.changes-loading,
-.changes-error {
-  padding: 0.6rem;
-  font-size: 0.72rem;
-  text-align: center;
-}
-
-.changes-error {
-  color: var(--c-danger);
+.changes-diff {
+  padding-top: 0.35rem;
+  font-size: 0.7rem;
 }
 
 // ── Personas ────────────────────────────────────────────────────────────────
-
-.persona-agent-body {
-  display: flex;
-  flex-direction: column;
-  gap: 0.35rem;
-}
-
 
 
 .persona-list {
@@ -5192,9 +2930,9 @@ textarea.settings-input {
 }
 
 // Both prompt editors hold a whole prompt: give them half the viewport.
-// (Beats `textarea.settings-input`'s min-height.)
-textarea.settings-input.global-prompt-input,
-textarea.settings-input.persona-details-prompt {
+// Long prompts get most of the viewport instead of the default box.
+textarea.global-prompt-input,
+textarea.persona-details-prompt {
   min-height: 50vh;
 }
 
@@ -5352,15 +3090,6 @@ textarea.settings-input.persona-details-prompt {
   font-weight: 600;
 }
 
-.api-token-meta {
-  font-size: 0.8rem;
-  color: var(--c-muted);
-
-  code {
-    font-size: 0.8rem;
-  }
-}
-
 // ── MCP server editor (Settings → MCP Servers) ──
 .mcp-table-wrap {
   margin-top: 0.5rem;
@@ -5423,9 +3152,6 @@ textarea.settings-input.persona-details-prompt {
     font-weight: 600;
   }
 
-  .settings-input {
-    width: 100%;
-  }
 }
 
 .mcp-headers-editor {
@@ -5453,18 +3179,11 @@ textarea.settings-input.persona-details-prompt {
 .user-card {
   overflow-y: auto;
 
-  .settings-content {
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem; // standard section gap (== settings-layout)
-  }
-
   .user-card-name {
     color: var(--c-text-faint);
     font-size: 0.8rem;
   }
   .user-card-msg { color: var(--c-warning); font-size: 0.8rem; }
-  .btn-row-wrap { margin-top: 0.25rem; }
 }
 
 // Settings-field-width rule: fields can hold inline buttons
@@ -5738,15 +3457,6 @@ textarea.skills-textarea {
 
 // ── Issues view ──
 // Badge on the Issues view button: unacknowledged issue count.
-.view-menu-toggle-badge {
-  position: absolute;
-  top: 0.1rem;
-  right: 0.1rem;
-  min-width: 0.9rem;
-  padding: 0 0.2rem;
-  font-size: 0.55rem;
-  line-height: 0.9rem;
-}
 
 .view-badge {
   display: inline-block;

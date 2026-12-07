@@ -1,0 +1,58 @@
+// App-only palette extras: product hues and tints that aurora has no token for.
+
+// Everything generic (surfaces, borders, text, accents, states) comes from
+// aurora - this file shrinks as app CSS is migrated to aurora components.
+
+:root,
+html[data-theme='night'] {
+  --c-blue-strong: #2563eb;
+  --c-danger-deep: #450a0a;
+  --c-danger-tint: #5a2a2a;
+  --c-gold-dim: #d7a45f;
+  --c-gray-blue: #9ca3af;
+  --c-gray-blue-dim: #6b7280;
+  --c-green: #7bc47f;
+  --c-green-deep: #14532d;
+  --c-green-strong: #4caf50;
+  --c-green-tint: #1a2a1a;
+  --c-info-soft: #9cc4e4;
+  --c-pink: #f0abfc;
+  --c-purple: #a78bfa;
+  --c-purple-deep: #6d28d9;
+  --c-purple-deepest: #4c1d95;
+  --c-red-deep: #a33;
+  --c-white: #fff;
+}
+
+html[data-theme='day'] {
+  --c-blue-strong: #1d69b8;
+  --c-danger-deep: #feecec;
+  --c-danger-tint: #fadddd;
+  --c-gold-dim: #b45309;
+  --c-green: #2f855a;
+  --c-green-deep: #eaf6ee;
+  --c-green-strong: #15803d;
+  --c-green-tint: #e4f2e8;
+  --c-info-soft: #6b93c4;
+  --c-red-deep: #c0392b;
+}
+
+html[data-theme='dawn'] {
+  --c-blue-strong: #3c9d5e;
+  --c-danger-deep: #450a0a;
+  --c-danger-tint: #5a2a2a;
+  --c-gold-dim: #d7a45f;
+  --c-gray-blue: #9ca3af;
+  --c-gray-blue-dim: #6b7280;
+  --c-green: #7bc47f;
+  --c-green-deep: #14532d;
+  --c-green-strong: #4caf50;
+  --c-green-tint: #1a2a1a;
+  --c-info-soft: #9fc9ae;
+  --c-pink: #f0abfc;
+  --c-purple: #a78bfa;
+  --c-purple-deep: #6d28d9;
+  --c-purple-deepest: #4c1d95;
+  --c-red-deep: #a33;
+  --c-white: #ffffff;
+}

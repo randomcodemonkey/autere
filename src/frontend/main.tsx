@@ -6,6 +6,10 @@ import { basePath, url } from './base-path';
 import { getClientId, CLIENT_ID_HEADER } from './client-id';
 import { applyCachedTheme } from './theme';
 import ErrorBoundary from './components/ErrorBoundary';
+// aurora first: app styles override it where the two overlap.
+import '@randomcodemonkey/aurora';
+import '@randomcodemonkey/aurora/aurora.css';
+import '@randomcodemonkey/aurora/fontawesome.css';
 import './styles.scss';
 
 // Stamp every same-origin API/SSE request with this tab's client id — the

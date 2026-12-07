@@ -1,9 +1,9 @@
 /**
  * Dashboard/UI smoke e2e — no model turns: loading, SSE status, cards,
- * usage display, system card, view menu, collapse, filters, responsive.
+ * usage display, system card, view menu, status page, filters, responsive.
  */
 
-import { waitForBackend, openSettings, openView } from './support/helpers';
+import { waitForBackend, openSettings, openStatus, openView } from './support/helpers';
 
 describe('autere — dashboard', () => {
   before(() => { waitForBackend(); });
@@ -14,12 +14,12 @@ describe('autere — dashboard', () => {
       // First visit on a cold backend includes RootRedirect → new-session →
       // pi spawn before the chat page (with .header) renders — allow for it.
       cy.get('#main-app', { timeout: 15000 }).should('exist');
-      cy.get('.header', { timeout: 15000 }).should('exist');
+      cy.get('.chrome-header', { timeout: 15000 }).should('exist');
       cy.get('.container').should('exist');
     });
 
     it('shows the autere title', () => {
-      cy.get('.header h1').should('contain', 'autere');
+      cy.get('.chrome-brand-text').should('contain', 'autere');
     });
 
     it('shows status badge', () => {
@@ -27,7 +27,7 @@ describe('autere — dashboard', () => {
     });
 
     it('shows session badge', () => {
-      cy.get('.session-badge').should('exist');
+      cy.get('.session-tab-item.is-active').should('exist');
     });
   });
 
@@ -41,66 +41,78 @@ describe('autere — dashboard', () => {
       // Wait for status to be something other than disconnected
       cy.get('.status-badge', { timeout: 15000 }).should('exist');
       // Session badge should show a session ID
-      cy.get('.session-badge-text').should('exist');
+      cy.get('.chrome-tab-text').should('exist');
     });
   });
 
   describe('Cards Display', () => {
-    it('shows Agent card', () => {
+    it('shows the Agent card on the status page', () => {
+      openStatus();
       cy.get('.card-title').contains('Agent').should('exist');
     });
 
-    it('shows Usage card', () => {
+    it('shows the Usage card on the status page', () => {
+      openStatus();
       cy.get('.card-title').contains('Usage').should('exist');
     });
 
     it('shows model selector in the chat header', () => {
-      cy.get('.chat-model-row .chat-model-name').should('exist');
+      cy.get('.chat-model-row .chat-model-picker').should('exist');
     });
 
-    it('shows Extensions card', () => {
+    it('shows the Extensions card on the status page', () => {
+      openStatus();
       cy.get('.card-title').contains('Extensions').should('exist');
     });
 
-    it('shows Chat card', () => {
+    it('shows the Chat card', () => {
       cy.get('.stream-card').should('exist');
+    });
+
+    it('does not show the agent or system cards beside the chat', () => {
+      cy.get('.agent-card').should('not.exist');
+      cy.get('.status-card-system').should('not.exist');
     });
   });
 
   describe('Usage Statistics', () => {
     it('displays usage statistics', () => {
-      cy.contains('Messages').should('exist');
-      cy.contains('Requests').should('exist');
-      cy.contains('Input Tokens').should('exist');
-      cy.contains('Output Tokens').should('exist');
-      cy.contains('Cost').should('exist');
-      cy.contains('Context').should('exist');
+      openStatus();
+      cy.get('.usage-grid').should('contain', 'Messages').and('contain', 'Requests')
+        .and('contain', 'Input Tokens').and('contain', 'Output Tokens')
+        .and('contain', 'Cost').and('contain', 'Context');
     });
 
     it('shows context usage progress bar', () => {
-      cy.get('.progress-bar').should('exist');
-      cy.get('.progress-fill').should('exist');
+      openStatus();
+      cy.get('.agent-card .progress-bar').should('exist');
+      cy.get('.agent-card .progress-fill').should('exist');
     });
   });
 
   describe('System Card', () => {
-    it('shows the system card in the status column', () => {
+    it('shows the system card on the status page', () => {
+      openStatus();
       cy.get('.status-card-system').scrollIntoView().should('be.visible');
     });
 
     it('shows username', () => {
+      openStatus();
       cy.get('.status-card-system .modal-username').should('exist');
     });
 
     it('shows uptime rows', () => {
+      openStatus();
       cy.get('.status-card-system .modal-uptime-row').should('have.length', 5); // pi uptime, autere uptime, autere version, pi version, UI build
     });
 
     it('shows logout button', () => {
+      openStatus();
       cy.contains('Logout').should('exist');
     });
 
     it('shows restart button', () => {
+      openStatus();
       cy.contains('Restart PI').should('exist');
     });
   });
@@ -108,7 +120,7 @@ describe('autere — dashboard', () => {
   describe('View Menu', () => {
     it('lists every view in the hamburger menu', () => {
       cy.get('.view-menu-toggle').click({ force: true });
-      ['Agent/System', 'Sessions', 'Chat', 'Files', 'Settings', 'Tasks', 'Issues', 'Tools', 'User']
+      ['Chat', 'Files', 'Settings', 'Tasks', 'Issues', 'Tools', 'User']
         .forEach((label) => cy.get('.view-menu-item').contains(label).should('exist'));
     });
 
@@ -129,44 +141,38 @@ describe('autere — dashboard', () => {
     });
   });
 
-  describe('Card Collapse', () => {
-    it('can collapse and expand the Agent card', () => {
-      // Collapse state persists in localStorage — normalize to expanded first.
-      // NOTE: the direct-child selector — ExtensionsCard and UsageCard nested
-      // inside the Agent card have their own .card-header toggles.
-      cy.get('.agent-card').then(($card) => {
-        if ($card.hasClass('collapsed')) cy.get('.agent-card > .card-header').click();
-      });
-      cy.get('.agent-card').should('not.have.class', 'collapsed');
-
-      // Click on the Agent card header to collapse
-      cy.get('.agent-card > .card-header').click();
-      cy.get('.agent-card').should('have.class', 'collapsed');
-
-      // Click again to expand
-      cy.get('.agent-card > .card-header').click();
-      cy.get('.agent-card').should('not.have.class', 'collapsed');
+  describe('Status page', () => {
+    it('renders the agent and system cards with no collapse toggle', () => {
+      openStatus();
+      cy.get('.status-view .agent-card').should('exist');
+      cy.get('.status-card-system').should('exist');
+      cy.get('.card-caret').should('not.exist');
+      // The cards are a page of their own now, not a column beside the views
+      cy.get('.agent-card').should('be.visible');
+      openView('Chat');
+      cy.get('.agent-card').should('not.exist');
     });
   });
 
   describe('Chat Filters', () => {
     it('has thinking filter toggle', () => {
-      cy.get('.stream-toggle').contains('thinking').should('exist');
+      cy.get('.stream-filters .btn').contains('thinking').should('exist');
     });
 
     it('has tools filter toggle', () => {
-      cy.get('.stream-toggle').contains('tools').should('exist');
+      cy.get('.stream-filters .btn').contains('tools').should('exist');
     });
 
     it('has edits filter toggle', () => {
-      cy.get('.stream-toggle').contains('edits').should('exist');
+      cy.get('.stream-filters .btn').contains('edits').should('exist');
     });
 
     it('can toggle thinking filter', () => {
-      cy.get('.stream-toggle').contains('thinking').click();
-      // The button should toggle its active state
-      cy.get('.stream-toggle').contains('thinking').then(($el) => {
-        expect($el.hasClass('active')).to.be.oneOf([true, false]);
+      cy.get('.stream-filters .btn').contains('thinking').as('filter');
+      cy.get('@filter').invoke('hasClass', 'btn-ghost').then((ghost) => {
+        cy.get('@filter').click();
+        // Off = ghost (borderless), on = filled
+        cy.get('@filter').invoke('hasClass', 'btn-ghost').should('eq', !ghost);
       });
     });
   });
@@ -175,14 +181,14 @@ describe('autere — dashboard', () => {
     it('renders correctly on mobile viewport', () => {
       cy.viewport(375, 812); // iPhone X
       cy.get('#main-app').should('exist');
-      cy.get('.header').should('exist');
+      cy.get('.chrome-header').should('exist');
       cy.get('.chat-input').should('exist');
     });
 
     it('renders correctly on tablet viewport', () => {
       cy.viewport(768, 1024); // iPad
       cy.get('#main-app').should('exist');
-      cy.get('.header').should('exist');
+      cy.get('.chrome-header').should('exist');
     });
   });
 

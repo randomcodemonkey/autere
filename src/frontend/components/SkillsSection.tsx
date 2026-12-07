@@ -3,6 +3,7 @@ import { API } from '../api-paths';
 import { apiJSON, apiSend, JSON_HEADERS } from '../api';
 import { DataTable, TD } from './DataTable';
 import { Modal } from './Modal';
+import { Caret } from './Caret';
 
 interface SkillInfo {
   name: string;
@@ -68,15 +69,15 @@ export const SkillsSection: React.FC = () => {
   };
 
   return (
-    <div className="settings-section">
-      <div className="settings-section-head">
-        <h3 className="settings-section-title">Skills</h3>
+    <div className="form-section">
+      <div className="form-section-head">
+        <h3 className="form-section-title">Skills</h3>
         <div className="skills-head-actions">
           <button className="btn" type="button" onClick={() => { setError(null); setForm('import'); }}>Import</button>
           <button className="btn btn-primary" type="button" onClick={() => { setError(null); setForm('create'); }}>New skill</button>
         </div>
       </div>
-      <div className="settings-description">
+      <div className="field-hint">
         Skill packages are loaded by pi at session start from your own skills folder. A skill can also
         provide a prompt template, available as <code>/&lt;skill-name&gt;</code>.
       </div>
@@ -168,14 +169,14 @@ const SkillFormModal: React.FC<{ mode: 'create' | 'import'; onClose: () => void;
     <Modal open onClose={onClose} className="modal-skills-form">
       <div className="modal-header">
         <h3>{isImport ? 'Import skill package' : 'New skill'}</h3>
-        <button className="modal-close" type="button" onClick={onClose}>✕</button>
+        <button className="modal-close" type="button" onClick={onClose}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
       </div>
       <div className="modal-body">
         {error && <div className="settings-error">{error}</div>}
-        <div className="settings-field">
-          <label className="settings-label">Name</label>
+        <div className="field">
+          <label className="field-label">Name</label>
           <input
-            className="settings-input"
+            className="input"
             type="text"
             value={name}
             spellCheck={false}
@@ -185,10 +186,10 @@ const SkillFormModal: React.FC<{ mode: 'create' | 'import'; onClose: () => void;
             autoFocus
           />
         </div>
-        <div className="settings-field">
-          <label className="settings-label">Description</label>
+        <div className="field">
+          <label className="field-label">Description</label>
           <input
-            className="settings-input"
+            className="input"
             type="text"
             value={description}
             placeholder="When the model should use this skill"
@@ -196,23 +197,23 @@ const SkillFormModal: React.FC<{ mode: 'create' | 'import'; onClose: () => void;
           />
         </div>
         {isImport && (
-          <div className="settings-field">
-            <label className="settings-label">Package (.zip)</label>
+          <div className="field">
+            <label className="field-label">Package (.zip)</label>
             <input
               ref={zipRef}
-              className="settings-input skills-file-input"
+              className="input skills-file-input"
               type="file"
               accept=".zip,application/zip"
               disabled={busy}
               onChange={(e) => setZip(e.target.files?.[0] ?? null)}
             />
-            <div className="settings-description">
+            <div className="field-hint">
               Extracted to <code>skills/&lt;name&gt;</code>. A <code>SKILL.md</code> is created from the name and
               description when the archive has none.
             </div>
           </div>
         )}
-        <div className="btn-group">
+        <div className="btn-group btn-group--vertical">
           <button className="btn btn-primary" type="button" disabled={!ready} onClick={submit}>
             {busy ? (isImport ? 'Importing…' : 'Creating…') : (isImport ? 'Import package' : 'Create skill')}
           </button>
@@ -344,7 +345,7 @@ const SkillEditModal: React.FC<{ skill: SkillInfo; onClose: () => void }> = ({ s
           {skill.name}
           {skill.shared && <span className="skills-badge">shared — read-only</span>}
         </h3>
-        <button className="modal-close" type="button" onClick={onClose}>✕</button>
+        <button className="modal-close" type="button" onClick={onClose}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
       </div>
       <div className="modal-body">
         {error && <div className="settings-error">{error}</div>}
@@ -372,7 +373,7 @@ const SkillEditModal: React.FC<{ skill: SkillInfo; onClose: () => void }> = ({ s
                   title={entry.path}
                   onClick={() => { if (entry.type === 'file') loadFile(entry.path); }}
                 >
-                  {entry.type === 'dir' ? '▸ ' : ''}{entry.path.split('/').pop()}
+                  {entry.type === 'dir' ? <Caret open={false} /> : null} {entry.path.split('/').pop()}
                 </button>
               ))}
             </div>
@@ -388,7 +389,7 @@ const SkillEditModal: React.FC<{ skill: SkillInfo; onClose: () => void }> = ({ s
                 <div className="settings-empty">Binary file — not editable.</div>
               ) : (
                 <textarea
-                  className="settings-input skills-textarea"
+                  className="input skills-textarea"
                   value={content}
                   spellCheck={false}
                   readOnly={readOnly}
@@ -399,7 +400,7 @@ const SkillEditModal: React.FC<{ skill: SkillInfo; onClose: () => void }> = ({ s
           </div>
         ) : (
           <div className="skills-file">
-            <div className="settings-description">
+            <div className="field-hint">
               Prompt template for this skill, loaded by pi as <code>/{skill.name}</code>. Arguments after the
               command are appended to the prompt.
             </div>
@@ -410,7 +411,7 @@ const SkillEditModal: React.FC<{ skill: SkillInfo; onClose: () => void }> = ({ s
               </div>
             </div>
             <textarea
-              className="settings-input skills-textarea"
+              className="input skills-textarea"
               value={template}
               spellCheck={false}
               onChange={(e) => setTemplate(e.target.value)}

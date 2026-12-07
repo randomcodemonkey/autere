@@ -1,18 +1,27 @@
 import { getStored, setStored } from './storage';
 
-export type ThemeId = 'midnight' | 'gray' | 'light' | 'evergreen';
+export type ThemeId = 'night' | 'dusk' | 'day' | 'dawn';
 
 export interface ThemeOption { id: ThemeId; name: string; }
 
+// aurora's themes, in its order. `night` is the :root default.
 export const THEMES: ThemeOption[] = [
-  { id: 'midnight', name: 'Midnight' },
-  { id: 'gray', name: 'AI Gray' },
-  { id: 'light', name: 'Light' },
-  { id: 'evergreen', name: 'Nevergreen' },
+  { id: 'night', name: 'Night' },
+  { id: 'dusk', name: 'Dusk' },
+  { id: 'day', name: 'Day' },
+  { id: 'dawn', name: 'Dawn' },
 ];
 
+// Ids stored by earlier versions, mapped onto the aurora themes they became.
+const RENAMED: Record<string, ThemeId> = {
+  midnight: 'night',
+  gray: 'dusk',
+  light: 'day',
+  evergreen: 'dawn',
+};
+
 export function isThemeId(v: string | null | undefined): v is ThemeId {
-  return v === 'midnight' || v === 'gray' || v === 'light' || v === 'evergreen';
+  return v === 'night' || v === 'dusk' || v === 'day' || v === 'dawn';
 }
 
 const THEME_KEY = 'autere-theme';
@@ -21,13 +30,11 @@ const THEME_KEY = 'autere-theme';
  *  Also remembers it per backend, so the next load paints the right theme
  *  before /auth/status answers instead of flashing another instance's. */
 export function applyTheme(id: string | null | undefined) {
-  if (isThemeId(id)) setStored(THEME_KEY, id);
-  // midnight is the :root default (no attribute); other themes override it.
-  if (!isThemeId(id) || id === 'midnight') {
-    document.documentElement.removeAttribute('data-theme');
-    return;
-  }
-  document.documentElement.setAttribute('data-theme', id);
+  const next = isThemeId(id) ? id : (id && RENAMED[id]) || null;
+  if (next) setStored(THEME_KEY, next);
+  // Always stamp the attribute: without one aurora follows prefers-color-scheme,
+  // and autere's default must stay dark whatever the OS says.
+  document.documentElement.setAttribute('data-theme', next || 'night');
 }
 
 /** Apply the theme this backend used last (call before the first render). */
@@ -38,5 +45,5 @@ export function applyCachedTheme() {
 /** Theme currently in effect on <html>. */
 export function activeTheme(): ThemeId {
   const attr = document.documentElement.getAttribute('data-theme');
-  return isThemeId(attr) ? attr : 'midnight';
+  return isThemeId(attr) ? attr : 'night';
 }

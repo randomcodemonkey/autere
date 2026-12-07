@@ -18,7 +18,7 @@ describe('autere — tools', () => {
     cy.get('.chat-send-btn').first().click();
 
     cy.get('.tool-call-header', { timeout: 90000 }).should('exist');
-    cy.get('.tool-call-name').should('contain', '⚙');
+    cy.get('.tool-call-name .fa-gear').should('exist');
   });
 
   it('expands a streaming tool call to the whole output, not just its tail', function() {

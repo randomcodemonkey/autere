@@ -87,16 +87,16 @@ describe('NotificationsSection', () => {
       );
     };
     cy.mount(<Harness />);
-    cy.contains('.settings-label', 'Server host').should('not.exist');
+    cy.contains('.field-label', 'Server host').should('not.exist');
     cy.get('input[type="checkbox"]').should('have.length', 5); // smtp + 4 kinds
 
-    cy.get('input[type="checkbox"]').first().click(); // enable SMTP
-    cy.contains('.settings-label', 'Server host').should('exist');
+    cy.get('input[type="checkbox"]').first().closest('label').click(); // enable SMTP
+    cy.contains('.field-label', 'Server host').should('exist');
     cy.get('input[type="text"]').should('have.length', 3); // host, user, address
     cy.get('input[type="password"]').should('have.length', 1);
     cy.get('input[type="number"]').should('have.length', 2); // port + min length
     cy.get('select').should('have.length', 1).and("have.value", "starttls");
-    cy.contains(".settings-label", "Minimum turn length (minutes)").should("exist");
+    cy.contains(".field-label", "Minimum turn length (minutes)").should("exist");
   });
 
   it('renders the device block, the toggles and the minimum-length input', () => {
@@ -107,11 +107,11 @@ describe('NotificationsSection', () => {
         handleChange={() => {}}
       />,
     );
-    cy.contains('h3.settings-section-title', 'Notifications').should('be.visible');
-    cy.contains('.settings-label', 'This device').should('exist');
-    cy.get('.settings-field').should('have.length', 7); // device + smtp toggle + 4 kinds + min length
+    cy.contains('h3.form-section-title', 'Notifications').should('be.visible');
+    cy.contains('.field-label', 'This device').should('exist');
+    cy.get('.field').should('have.length', 7); // device + smtp toggle + 4 kinds + min length
     for (const label of ['Messages from the agent', 'Scheduled task start', 'Turn end', 'All tasks completed', 'Minimum turn length (minutes)']) {
-      cy.contains('.settings-label', label).should('exist');
+      cy.contains('.field-label', label).should('exist');
     }
     cy.get('input[type="checkbox"]').should('have.length', 5);
     cy.get('input[type="checkbox"]').eq(1).should('be.checked');
@@ -130,7 +130,7 @@ describe('NotificationsSection', () => {
         handleChange={(key, value) => changed.push([key, value])}
       />,
     );
-    cy.get('input[type="checkbox"]').eq(2).click();
+    cy.get('input[type="checkbox"]').eq(2).closest('label').click();
     cy.then(() => {
       expect(changed).to.deep.equal([['notifyTaskStart', false]]);
     });
@@ -160,7 +160,7 @@ describe('NotificationsSection', () => {
     );
     // Headless Chrome either blocks permission outright or starts neutral —
     // both states must explain what to do instead of rendering nothing.
-    cy.get('.settings-description').then(($el) => {
+    cy.get('.field-hint').then(($el) => {
       const text = $el.text();
       expect(text).to.match(/Not subscribed|Subscribed|blocked|does not support/);
     });

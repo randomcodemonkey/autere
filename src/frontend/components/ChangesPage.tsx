@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { API } from '../api-paths';
 import { renderEditDiff } from './ChatMessage';
 import { apiJSON } from '../api';
+import { Caret } from './Caret';
 
 interface FileChange {
   ts: number;
@@ -93,6 +94,10 @@ function buildChangeTreeRows(
   else visit(root, 0);
   return rows;
 }
+
+// Change kind -> aurora badge colour: orange for an edit, green for a new file,
+// red for a delete.
+const CHANGE_BADGE: Record<string, string> = { modified: 'warning', created: 'success', deleted: 'danger' };
 
 interface ChangesPageProps {
   sessionId: string | null;
@@ -203,28 +208,29 @@ export const ChangesPage: React.FC<ChangesPageProps> = ({ sessionId, initialFile
   }, [selectedFile, fileChanges.length]);
 
   if (!sessionId) {
-    return <div className="changes-empty">No session selected</div>;
+    return <div className="empty">No session selected</div>;
   }
 
   return (
     <>
       {/* File list — left card on desktop, capped strip on mobile */}
-      <div className="files-tree changes-files">
-        <div className="changes-files-bar">
+      <div className="files-tree changes-tree">
+        <div className="toolbar">
           <input
-            className="changes-search files-search"
-            type="text"
+            className="input input--sm grow"
+            type="search"
             placeholder="Search.."
+            aria-label="Search changed files"
             value={search}
             onChange={(e) => { setSearch(e.target.value); setSelectedFile(null); }}
           />
-          <span className="changes-count">{filtered.length}</span>
+          <span className="muted">{filtered.length}</span>
         </div>
-        <div className="files-tree-list changes-files-list">
-          {loading && <div className="changes-loading">Loading…</div>}
-          {error && <div className="changes-error">{error}</div>}
+        <div className="files-tree-list">
+          {loading && <div className="empty">Loading…</div>}
+          {error && <div className="alert danger"><div className="alert-body">{error}</div></div>}
           {!loading && !error && paths.length === 0 && (
-            <div className="files-empty-sm">
+            <div className="empty">
               {changes.length === 0 ? 'No file changes yet' : 'No matches'}
             </div>
           )}
@@ -250,9 +256,9 @@ export const ChangesPage: React.FC<ChangesPageProps> = ({ sessionId, initialFile
                 onSelect?.(path);
               }}
             >
-              <span className="files-chev">{row.type === 'file' ? '' : row.expanded ? '▾' : '▸'}</span>
+              <span className="files-chev">{row.type === 'file' ? '' : <Caret open={row.expanded} />}</span>
               <span className="files-name">{row.name}</span>
-              {row.type === 'file' && <span className="changes-file-count">{row.count}</span>}
+              {row.type === 'file' && <span className="badge">{row.count}</span>}
             </div>
           ))}
         </div>
@@ -262,26 +268,31 @@ export const ChangesPage: React.FC<ChangesPageProps> = ({ sessionId, initialFile
           shown inline; the newest change is pre-selected. */}
       <div ref={modsRef} className="changes-mods">
         {selectedFile && fileChanges.length > 0 ? (
-          fileChanges.map((c, i) => {
-            const isSel = i === selectedChange;
-            return (
-              <div key={i} className={`changes-mod${isSel ? ' selected' : ''}`}>
-                <div className="changes-mod-header" onClick={() => setSelectedChange(i)}>
-                  <span className={`changes-badge changes-badge-${c.change}`}>{c.change}</span>
-                  <span className="changes-mod-tool">{c.tool}</span>
-                  <span className="changes-mod-time">{new Date(c.ts).toLocaleTimeString()}</span>
+          <div className="list">
+            {fileChanges.map((c, i) => {
+              const isSel = i === selectedChange;
+              return (
+                <div key={i} className={`list-item list-item--stack${isSel ? ' is-active' : ''}`}>
+                  <button
+                    type="button"
+                    className="list-item-main"
+                    aria-expanded={isSel}
+                    onClick={() => setSelectedChange(i)}
+                  >
+                    <span className="row">
+                      <span className={`badge ${CHANGE_BADGE[c.change] || ''}`}>{c.change}</span>
+                      <span className="mono muted truncate">{c.tool}</span>
+                      <span className="list-item-meta row-end">{new Date(c.ts).toLocaleTimeString()}</span>
+                    </span>
+                  </button>
+                  {isSel && <div className="changes-diff">{renderEditDiff(c.diff, false, 9999)}</div>}
                 </div>
-                {isSel && (
-                  <div className="changes-mod-diff">
-                    {renderEditDiff(c.diff, false, 9999)}
-                  </div>
-                )}
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         ) : (
-          <div className="changes-empty changes-empty-detail">
-            <div className="changes-empty-icon">📝</div>
+          <div className="empty empty--panel">
+            <i className="fa-solid fa-pen-to-square" aria-hidden="true" />
             <div>{selectedFile ? 'No changes for this file' : 'Select a file to view its changes'}</div>
           </div>
         )}

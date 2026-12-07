@@ -25,7 +25,7 @@ export const ExtensionUiModal: React.FC<{
     <Modal open onClose={cancel} className="modal-extension-ui">
       <div className="modal-header">
         <h3>{request.title || 'Extension request'}</h3>
-        <button className="modal-close" type="button" onClick={cancel}>✕</button>
+        <button className="modal-close" type="button" onClick={cancel}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
       </div>
       <div className="modal-body">
         {request.message && <div className="extension-ui-message">{request.message}</div>}
@@ -43,7 +43,7 @@ export const ExtensionUiModal: React.FC<{
 
         {request.method === 'input' && (
           <input
-            className="settings-input"
+            className="input"
             type="text"
             autoFocus
             value={text}
@@ -55,7 +55,7 @@ export const ExtensionUiModal: React.FC<{
 
         {request.method === 'editor' && (
           <textarea
-            className="settings-input extension-ui-editor"
+            className="input extension-ui-editor"
             autoFocus
             spellCheck={false}
             value={text}
@@ -63,7 +63,7 @@ export const ExtensionUiModal: React.FC<{
           />
         )}
 
-        <div className="btn-group">
+        <div className="btn-group btn-group--vertical">
           {request.method === 'confirm' && (
             <>
               <button className="btn btn-primary" type="button" onClick={() => onRespond({ confirmed: true })}>Yes</button>
@@ -82,7 +82,7 @@ export const ExtensionUiModal: React.FC<{
         </div>
 
         {typeof request.timeout === 'number' && request.timeout > 0 && (
-          <div className="settings-description">
+          <div className="field-hint">
             pi resolves this automatically after {Math.max(1, Math.round(request.timeout / 1000))}s.
           </div>
         )}

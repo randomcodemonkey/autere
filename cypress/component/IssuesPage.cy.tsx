@@ -96,6 +96,6 @@ describe('IssuesPage', () => {
     cy.get('.issues-empty').should('contain', 'No issues');
 
     cy.mount(<IssuesPage issues={[]} loadError="Failed to load issues: boom" onRefresh={cy.stub().resolves()} />);
-    cy.get('.settings-error').should('contain', 'boom');
+    cy.get('.alert.danger').should('contain', 'boom');
   });
 });

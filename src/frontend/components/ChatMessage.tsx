@@ -1,3 +1,4 @@
+import { Caret } from './Caret';
 /**
  * Chat message rendering for the stream.
  *
@@ -382,9 +383,9 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
       <div className={`stream-role ${roleClass}${msg.isError ? ' stream-role-error' : ''}`}>
         <span>{roleLabel}</span>
         {ts && <span className="stream-timestamp">{ts}</span>}
-        {msg.pending && <span className="stream-pending-indicator" title="Sending…">⏳ pending</span>}
+        {msg.pending && <span className="stream-pending-indicator" title="Sending…"><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> pending</span>}
         {msg.pending && role === 'user' && onCancelPending && (
-          <button className="pending-cancel" title="Cancel this queued message" onClick={() => onCancelPending(displayText)}>✕</button>
+          <button className="pending-cancel" title="Cancel this queued message" onClick={() => onCancelPending(displayText)}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         )}
         {/* Single active indicator per message: toolCall entries render the
             cursor inside the command header, not out here as well. */}
@@ -395,7 +396,7 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
             result block — call and result are one unit */}
         {msg.toolCall && (
           <div className={`tool-call-header${msg.toolCall.parentToolCallId ? ' tool-call-nested' : ''}`}>
-            <span className="tool-call-name">⚙ {msg.toolCall.name}</span>
+            <span className="tool-call-name"><i className="fa-solid fa-gear" aria-hidden="true" /> {msg.toolCall.name}</span>
             {msg.toolCall.cmd && (
               <span
                 className={`tool-call-cmd${cmdExpanded ? ' expanded' : ''}`}
@@ -411,7 +412,7 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
               </span>
             )}
             {msg.toolCall.timeout ? (
-              <span className="tool-call-timeout" title={`Tool timeout: ${formatTimeout(msg.toolCall.timeout)}`}>⏱ {formatTimeout(msg.toolCall.timeout)}</span>
+              <span className="tool-call-timeout" title={`Tool timeout: ${formatTimeout(msg.toolCall.timeout)}`}><i className="fa-solid fa-stopwatch" aria-hidden="true" /> {formatTimeout(msg.toolCall.timeout)}</span>
             ) : null}
             {msg.streaming && <span className="stream-cursor" />}
           </div>
@@ -425,7 +426,7 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
             : ansiNodes}
         {msg.file && (
           <div className="file-card">
-            <span className="file-icon">📄</span>
+            <span className="file-icon"><i className="fa-solid fa-file-lines" aria-hidden="true" /></span>
             <div className="file-meta">
               <div className="file-name">{msg.file.name}</div>
               <div className="file-size">
@@ -499,11 +500,12 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
           className="stream-text-truncated"
           onClick={() => setExpanded((prev) => !prev)}
         >
+          <Caret open={expanded} />{' '}
           {expanded
-            ? '▾ collapse'
+            ? 'collapse'
             : role === 'edit'
-              ? `▸ ${lineCount} rows - click to expand`
-              : `▸ ${bodyText.length - truncLen} more characters - click to expand`}
+              ? `${lineCount} rows - click to expand`
+              : `${bodyText.length - truncLen} more characters - click to expand`}
         </div>
       )}
     </div>

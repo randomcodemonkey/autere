@@ -17,6 +17,21 @@ export function warmUpSession(): void {
   cy.get('.chat-input', { timeout: 30000 }).should('exist');
 }
 
+/** Wait until the viewed session is genuinely idle: no turn running and no
+ *  queued steer/follow-up about to start one. Specs share one session, and a
+ *  prompt left over from an earlier spec runs as its own turn - a status
+ *  assertion started in that window would never see the transition it wants.
+ *  Checks twice, because a queued turn only reveals itself as "streaming". */
+export function waitForIdle(): void {
+  const idle = () => {
+    cy.get('.chat-abort-btn', { timeout: 120000 }).should('not.exist');
+    cy.get('.status-badge', { timeout: 120000 }).should('have.class', 'status-connected');
+  };
+  idle();
+  cy.wait(500);
+  idle();
+}
+
 /** Open a header view through the hamburger dropdown (the only view menu). */
 export function openView(label: string): void {
   cy.get('.view-menu-toggle', { timeout: 5000 }).click({ force: true });
@@ -26,19 +41,26 @@ export function openView(label: string): void {
 /** Open the settings view via the header view menu. */
 export function openSettings(): void {
   openView('Settings');
-  cy.get('.settings-card').should('be.visible');
+  cy.get('.page-split', { timeout: 5000 }).should('be.visible');
 }
 
-/** Open a specific settings section via the side menu (one section renders
- *  at a time). Desktop viewport assumed (menu buttons hidden on mobile). */
+/** Open a specific settings section via the page rail (one section renders
+ *  at a time). */
 export function openSettingsSection(label: string): void {
   openSettings();
-  cy.get('.settings-menu-btn', { timeout: 5000 }).contains(label).click();
+  cy.get('.page-nav-item', { timeout: 5000 }).contains(label).click();
+}
+
+/** Open the status page: the Agent and System cards live there, not beside
+ *  the other views. The status pill in the header is the way in. */
+export function openStatus(): void {
+  cy.get('.status-badge', { timeout: 5000 }).click();
+  cy.get('.status-view', { timeout: 5000 }).should('be.visible');
 }
 
 /** Scope to the Models section — the settings page has TWO sortable lists. */
 export function modelsSection(): Cypress.Chainable<JQuery<HTMLElement>> {
-  return cy.get('.settings-section:has(.settings-section-title:contains("Models"))');
+  return cy.get('.form-section:has(.form-section-title:contains("Models"))');
 }
 
 /** Open the Models settings section and return its scope. */
@@ -47,9 +69,9 @@ export function openModelsSection(): Cypress.Chainable<JQuery<HTMLElement>> {
   return modelsSection().should('be.visible');
 }
 
-/** Open the sessions page via the header view menu. */
+/** Open the sessions page from the context bar. */
 export function openSessionsModal(): void {
-  openView('Sessions');
+  cy.get('.chrome-context-actions .btn', { timeout: 5000 }).contains('Sessions').click();
   cy.get('.sessions-page', { timeout: 5000 }).should('be.visible');
 }
 

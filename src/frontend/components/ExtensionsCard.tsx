@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { useCardState } from '../hooks/useCardState';
 import { Modal } from './Modal';
 import { API } from '../api-paths';
 import type { ExtensionInfo } from '../types';
@@ -22,7 +21,6 @@ interface ExtensionsCardProps {
 }
 
 export const ExtensionsCard: React.FC<ExtensionsCardProps> = ({ extensions }) => {
-  const { collapsed, toggle } = useCardState('extensions');
   const [modalIdx, setModalIdx] = useState<number | null>(null);
 
   // The shared state copy carries only zero placeholders for per-user
@@ -73,54 +71,55 @@ export const ExtensionsCard: React.FC<ExtensionsCardProps> = ({ extensions }) =>
 
   return (
     <>
-      <div className={`card${collapsed ? ' collapsed' : ''}`}>
-        <div className="card-header" onClick={toggle}>
+      <div className="card">
+        <div className="card-header">
           <div className="card-title">
             Extensions
-            {collapsed && availableCount > 0 && (
+            {availableCount > 0 && (
               <span className="badge success" title={`${availableCount} available`}>{availableCount}</span>
             )}
-            {collapsed && errorCount > 0 && (
+            {errorCount > 0 && (
               <span className="badge danger" title={`${errorCount} in error`}>{errorCount}</span>
             )}
           </div>
-          <button className="card-toggle" title={collapsed ? 'Expand' : 'Collapse'}>
-            {collapsed ? '▸' : '▾'}
-          </button>
         </div>
-        <div>
+        <div className="card-body">
           {(!list || list.length === 0) ? (
-            <div className="ext-empty">No extensions loaded</div>
+            <div className="empty">No extensions loaded</div>
           ) : (
-            list.map((ext, i) => {
-              const hasDetails = (ext.hasConfig && Object.keys(ext.details || {}).length > 0)
-                || (ext.sections && ext.sections.length > 0);
-              // Backend decides status (ok/error/neutral) and text — we
-              // only map the machine state to presentation classes.
-              const dotClass = ext.status === 'ok' ? 'dot-green'
-                : ext.status === 'error' ? 'dot-red'
-                : 'dot-gray';
-              const statusClass = ext.status === 'ok' ? 'success'
-                : ext.status === 'error' ? 'danger'
-                : '';
-              const statusText = ext.statusText || ext.status;
-              return (
-                <div key={ext.name} className="ext-item">
-                  <div
-                    className={`ext-header${hasDetails ? ' ext-clickable' : ''}`}
-                    onClick={() => hasDetails && openModal(i)}
-                  >
+            <div className="list">
+              {list.map((ext, i) => {
+                const hasDetails = (ext.hasConfig && Object.keys(ext.details || {}).length > 0)
+                  || (ext.sections && ext.sections.length > 0);
+                // Backend decides status (ok/error/neutral) and text — we
+                // only map the machine state to presentation classes.
+                const dotClass = ext.status === 'ok' ? 'dot-green'
+                  : ext.status === 'error' ? 'dot-red'
+                  : 'dot-gray';
+                const statusClass = ext.status === 'ok' ? 'success'
+                  : ext.status === 'error' ? 'danger'
+                  : '';
+                const statusText = ext.statusText || ext.status;
+                const row = (
+                  <>
                     <span className={`connection-dot ${dotClass}`} />
-                    <span className="ext-name">{ext.displayName || ext.name}</span>
-                    <span className={`badge ${statusClass}`}>
-                      {statusText}
+                    <span className="list-item-title grow">{ext.displayName || ext.name}</span>
+                    <span className="list-item-actions">
+                      <span className={`badge ${statusClass}`}>{statusText}</span>
+                      {hasDetails && <i className="fa-solid fa-chevron-right faint" aria-hidden="true" />}
                     </span>
-                    {/* Always rendered: reserves the chevron column so badges align across rows */}
-                    <span className="ext-chevron" style={hasDetails ? undefined : { visibility: 'hidden' }}>❯</span>
-                  </div>
-                </div>
-              );
-            })
+                  </>
+                );
+                // Only a row with something to show is a control.
+                return hasDetails ? (
+                  <button key={ext.name} type="button" className="list-item" onClick={() => openModal(i)}>
+                    {row}
+                  </button>
+                ) : (
+                  <div key={ext.name} className="list-item">{row}</div>
+                );
+              })}
+            </div>
           )}
         </div>
       </div>
@@ -129,31 +128,31 @@ export const ExtensionsCard: React.FC<ExtensionsCardProps> = ({ extensions }) =>
       <Modal open={!!modalExt} onClose={closeModal}>
         <div className="modal-header">
           <h3>{modalExt?.displayName || modalExt?.name || ''}</h3>
-          <button className="modal-close" onClick={closeModal}>✕</button>
+          <button className="modal-close" onClick={closeModal}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         </div>
         <div className="modal-body">
           {modalExt && Object.entries(modalExt.details || {})
             .filter(([key]) => isDisplayableDetail(key))
             .map(([key, val]) => (
-              <div key={key} className="modal-detail-row">
-                <span className="modal-detail-key">{key}</span>
-                <span className="modal-detail-val">{formatValue(key, val)}</span>
+              <div key={key} className="detail-row">
+                <span className="detail-key">{key}</span>
+                <span className="detail-val">{formatValue(key, val)}</span>
               </div>
             ))
           }
           {modalExt && modalExt.sections && modalExt.sections.map((section: ExtensionSection, si: number) => (
-            <div key={si} className="ext-section">
-              <div className="ext-section-header">{section.header}</div>
+            <div key={si} className="form-section">
+              <div className="form-section-title">{section.header}</div>
               {section.items.length === 0 ? (
-                <div className="ext-section-empty">No data</div>
+                <div className="empty">No data</div>
               ) : (
-                <div className="ext-section-list">
+                <div className="list">
                   {section.items.map((item: Record<string, any>, ii: number) => (
-                    <div key={ii} className="ext-section-item">
+                    <div key={ii} className="list-item list-item--stack">
                       {Object.entries(item).map(([k, v]) => (
-                        <div key={k} className="ext-section-field">
-                          <span className="ext-section-field-key">{k}</span>
-                          <span className="ext-section-field-val">
+                        <div key={k} className="detail-row">
+                          <span className="detail-key">{k}</span>
+                          <span className="detail-val">
                             {k === 'Last active' && typeof v === 'number' ? formatLastActive(v)
                               : k === 'Time' && typeof v === 'number' ? formatTimestamp(v)
                               : String(v ?? '-')}
@@ -167,9 +166,9 @@ export const ExtensionsCard: React.FC<ExtensionsCardProps> = ({ extensions }) =>
             </div>
           ))}
           {modalExt && modalExt.status === 'error' && modalExt.details?.connectionError && (
-            <div className="ext-error-detail">
-              <span className="ext-error-label">Error:</span>
-              <span className="ext-error-message">{modalExt.details.connectionError}</span>
+            <div className="alert danger">
+              <span className="alert-title">Error</span>
+              <div className="alert-body">{modalExt.details.connectionError}</div>
             </div>
           )}
         </div>

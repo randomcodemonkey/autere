@@ -42,16 +42,16 @@ describe('SettingsCard select fields', () => {
   it('renders a select with auto option and discovered models', () => {
     stubFetch({ imageModel: '' });
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('select.settings-input').should('exist');
-    cy.get('select.settings-input option').should('have.length', 3);
-    cy.get('select.settings-input option').first().should('contain', 'Auto (first available)');
-    cy.get('select.settings-input option').eq(1).should('contain', 'Model A');
+    cy.get('select.select').should('exist');
+    cy.get('select.select option').should('have.length', 3);
+    cy.get('select.select option').first().should('contain', 'Auto (first available)');
+    cy.get('select.select option').eq(1).should('contain', 'Model A');
   });
 
   it('shows the selected value', () => {
     stubFetch({ imageModel: 'model-b' });
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('select.settings-input').should('have.value', 'model-b');
+    cy.get('select.select').should('have.value', 'model-b');
   });
 });
 
@@ -84,7 +84,7 @@ describe('SettingsCard number fields', () => {
   it('renders a number input with the stored value', () => {
     stubFetchWithSave({ reserveTokensPercent: 25 }, numberSchema);
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('input[type="number"].settings-input').should('have.value', '25');
+    cy.get('input[type="number"].input').should('have.value', '25');
   });
 
   it('saves the edited percentage', () => {
@@ -105,7 +105,7 @@ describe('SettingsCard number fields', () => {
       };
     });
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('input[type="number"].settings-input').clear().type('30');
+    cy.get('input[type="number"].input').clear().type('30');
     cy.contains('button', 'Save').click();
     cy.wrap(null).should(() => {
       expect(savedBody).to.deep.equal({ reserveTokensPercent: '30' });
@@ -133,8 +133,8 @@ describe('SettingsCard number fields', () => {
       };
     });
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} onSessionTabLimitChange={onLimitChange} /></MemoryRouter>);
-    cy.get('input[type="number"].settings-input').should('have.value', '8').and('have.attr', 'min', '1').and('have.attr', 'max', '20').clear().type('0').blur().should('have.value', '1');
-    cy.get('input[type="number"].settings-input').clear().type('22').blur().should('have.value', '20');
+    cy.get('input[type="number"].input').should('have.value', '8').and('have.attr', 'min', '1').and('have.attr', 'max', '20').clear().type('0').blur().should('have.value', '1');
+    cy.get('input[type="number"].input').clear().type('22').blur().should('have.value', '20');
     cy.contains('button', 'Save').click();
     cy.wrap(null).should(() => {
       expect(savedBody.sessionTabLimit).to.eq(20);
@@ -167,26 +167,26 @@ describe('SettingsCard side menu', () => {
   it('renders category side menu and shows only the active section', () => {
     stubTwo();
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('.settings-menu-btn').should('have.length', 4); // 2 sections + Personas + API Tokens
-    cy.get('.settings-menu-btn').first().should('have.class', 'active');
-    cy.get('.settings-content select.settings-input').should('exist');
-    cy.get('.settings-menu-btn').eq(1).click(); // backend order: Images, Sandbox (+Personas, +API Tokens)
-    cy.get('.settings-content input.settings-input').should('exist');
-    cy.contains('.settings-content', 'Sandbox Image').should('exist');
-    cy.contains('.settings-content', 'Image Model').should('not.exist');
+    cy.get('.page-nav-item').should('have.length', 4); // 2 sections + Personas + API Tokens
+    cy.get('.page-nav-item').first().should('have.class', 'is-active');
+    cy.get('.page-split-main select.select').should('exist');
+    cy.get('.page-nav-item').eq(1).click(); // backend order: Images, Sandbox (+Personas, +API Tokens)
+    cy.get('.page-split-main input.input').should('exist');
+    cy.contains('.page-split-main', 'Sandbox Image').should('exist');
+    cy.contains('.page-split-main', 'Image Model').should('not.exist');
   });
 
   it('shows the save button under the categories only when dirty; saves', () => {
     const post = (args: any) => (window as any).__post = args;
     stubTwo(post);
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('.settings-save-btn').should('not.exist');
-    cy.get('.settings-menu-btn').eq(1).click();
-    cy.get('.settings-content input.settings-input').type('img-x');
-    cy.get('.settings-save-btn').should('exist');
-    cy.get('.settings-save-btn').click();
-    cy.get('.settings-save-btn').should('not.exist');
-    cy.contains('.settings-saved', 'Restarting').should('exist');
+    cy.get('.page-split-side .btn-primary').should('not.exist');
+    cy.get('.page-nav-item').eq(1).click();
+    cy.get('.page-split-main input.input').type('img-x');
+    cy.get('.page-split-side .btn-primary').should('exist');
+    cy.get('.page-split-side .btn-primary').click();
+    cy.get('.page-split-side .btn-primary').should('not.exist');
+    cy.contains('.alert.success', 'Restarting').should('exist');
   });
 });
 
@@ -246,11 +246,11 @@ describe('SettingsCard API tokens section', () => {
       };
     });
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.contains('.settings-menu-btn', 'API Tokens').click();
+    cy.contains('.page-nav-item', 'API Tokens').click();
     // the validity-reset effect used to snap selection back to the first
     // schema section (e.g. 9router/Images) here
-    cy.contains('.settings-menu-btn', 'API Tokens').should('have.class', 'active');
-    cy.contains('.settings-section-title', 'API Tokens').should('exist');
+    cy.contains('.page-nav-item', 'API Tokens').should('have.class', 'is-active');
+    cy.contains('.form-section-title', 'API Tokens').should('exist');
     cy.contains('Create token').should('exist');
   });
 
@@ -270,7 +270,7 @@ describe('SettingsCard API tokens section', () => {
       };
     });
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('.settings-menu-btn').then(($btns) => {
+    cy.get('.page-nav-item').then(($btns) => {
       const labels = [...$btns].map((b) => b.textContent);
       expect(labels).to.deep.eq(['Alpha', 'API Tokens', 'Personas', 'Zulu']);
     });
@@ -298,23 +298,23 @@ describe('SettingsCard section deep links', () => {
   it('opens the section named in ?section= on mount', () => {
     stubTwo();
     cy.mount(<MemoryRouter initialEntries={['/session/s1/settings?section=models']}><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('.settings-section-title', { timeout: 10000 }).should('contain', 'Models');
+    cy.get('.form-section-title', { timeout: 10000 }).should('contain', 'Models');
   });
 
   it('switches section on menu click (param written → back/forward restorable)', () => {
     stubTwo();
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('.settings-menu-btn.active', { timeout: 10000 }).should('contain', 'General');
-    cy.get('.settings-menu-btn').contains('Models').click();
-    cy.get('.settings-section-title').should('contain', 'Models');
-    cy.get('.settings-menu-btn').contains('General').click();
-    cy.get('.settings-section-title').should('contain', 'General');
+    cy.get('.page-nav-item.is-active', { timeout: 10000 }).should('contain', 'General');
+    cy.get('.page-nav-item').contains('Models').click();
+    cy.get('.form-section-title').should('contain', 'Models');
+    cy.get('.page-nav-item').contains('General').click();
+    cy.get('.form-section-title').should('contain', 'General');
   });
 
   it('unknown ?section= falls back to the first section', () => {
     stubTwo();
     cy.mount(<MemoryRouter initialEntries={['/session/s1/settings?section=nope']}><SettingsCard sseConnected={true} /></MemoryRouter>);
-    cy.get('.settings-section-title', { timeout: 10000 }).should('contain', 'General');
+    cy.get('.form-section-title', { timeout: 10000 }).should('contain', 'General');
   });
 });
 
