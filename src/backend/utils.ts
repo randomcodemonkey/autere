@@ -1,5 +1,5 @@
 import { ServerResponse } from 'http';
-import { readFileSync, existsSync, createReadStream } from 'fs';
+import { readFileSync, existsSync, createReadStream, statSync, openSync, readSync, closeSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { StreamEntry, SessionUsageResult } from './types.js';
@@ -118,63 +118,126 @@ export function getDashboardHTML(basePath: string = ''): string {
 
 // ── Session file I/O ──
 
+// Session files are append-only JSONL and are re-read in full on every cold
+// resume (idle stop, restart, lazy spawn) — a 200 MB session cost ~2.7 s of
+// blocking parse per resume. The aggregate is cached per file and only the
+// appended bytes are parsed. Billable usage is kept per model so cost stays
+// live-priced against the caller's current rates instead of a cached figure.
+interface UsageTotals { input: number; output: number; cacheRead: number; cacheWrite: number }
+interface BillableUsage { priced: UsageTotals; piCost: number }
+interface UsageAgg {
+  tokens: UsageTotals;
+  messageCount: number;
+  requestCount: number;
+  /** model id ('' when unknown) -> billable usage, for cost on read */
+  billable: Map<string, BillableUsage>;
+  lastModel?: string;
+  /** byte offset of the first unparsed line */
+  offset: number;
+}
+interface UsageCache { mtimeMs: number; size: number; agg: UsageAgg }
+
+const usageCache = new Map<string, UsageCache>();
+
+const emptyTotals = (): UsageTotals => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+const emptyAgg = (): UsageAgg => ({ tokens: emptyTotals(), messageCount: 0, requestCount: 0, billable: new Map(), offset: 0 });
+
+function addTotals(dst: UsageTotals, usage: any): void {
+  dst.input += usage.input || 0;
+  dst.output += usage.output || 0;
+  dst.cacheRead += usage.cacheRead || 0;
+  dst.cacheWrite += usage.cacheWrite || 0;
+}
+
+/** pi's own price when it could price the call, else the model is kept for
+ *  the caller's rates at read time. */
+function addBillable(agg: UsageAgg, modelId: string | undefined, usage: any): void {
+  const key = modelId || '';
+  let b = agg.billable.get(key);
+  if (!b) { b = { priced: emptyTotals(), piCost: 0 }; agg.billable.set(key, b); }
+  const piCost = Number(usage?.cost?.total);
+  if (Number.isFinite(piCost) && piCost > 0) b.piCost += piCost;
+  else addTotals(b.priced, usage);
+}
+
+/** Parse complete JSONL lines into `agg` (a trailing partial line is left for
+ *  the next call — the caller only passes complete lines). */
+function accumulateUsage(agg: UsageAgg, text: string): void {
+  let start = 0;
+  for (;;) {
+    const nl = text.indexOf('\n', start);
+    if (nl < 0) return;
+    const line = text.slice(start, nl);
+    start = nl + 1;
+    if (!line.trim()) continue;
+    let entry: any;
+    try {
+      entry = JSON.parse(line);
+    } catch (lineErr) { log.utils.error('Failed to parse session usage line:', lineErr); continue; }
+    if (entry.type === 'compaction' && entry.usage) {
+      // Compaction is a real billed LLM call; price it at the model in
+      // effect when it ran (compaction entries carry no model of their own).
+      addTotals(agg.tokens, entry.usage);
+      addBillable(agg, agg.lastModel, entry.usage);
+      continue;
+    }
+    if (entry.type !== 'message') continue;
+    agg.messageCount++;
+    const message = entry.message;
+    if (message?.role === 'assistant') {
+      agg.requestCount++;
+      agg.lastModel = message.model || agg.lastModel;
+      if (message.usage) {
+        addTotals(agg.tokens, message.usage);
+        addBillable(agg, message.model, message.usage);
+      }
+    } else if (message?.role === 'toolResult' && message.usage) {
+      // pi counts toolResult usage in its session stats — mirror it
+      addTotals(agg.tokens, message.usage);
+    }
+  }
+}
+
 export function readSessionUsage(
   sessionFile: string,
   price?: (modelId: string | undefined, usage: any) => number,
 ): SessionUsageResult {
   const stats: SessionUsageResult = {
-    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    tokens: emptyTotals(),
     messageCount: 0,
     requestCount: 0,
     cost: 0,
   };
   try {
     if (!existsSync(sessionFile)) return stats;
-    const content = readFileSync(sessionFile, 'utf-8');
-    const lines = content.split('\n');
-    let lastModel: string | undefined;
-    const addCost = (modelId: string | undefined, usage: any) => {
-      const piCost = Number(usage?.cost?.total);
-      stats.cost += Number.isFinite(piCost) && piCost > 0 ? piCost : price ? price(modelId, usage) : 0;
-    };
-    for (let i = 1; i < lines.length; i++) {
-      if (!lines[i].trim()) continue;
+    const st = statSync(sessionFile);
+    let cached = usageCache.get(sessionFile);
+    // First read, a truncated file or a same-size rewrite: start over. Appends
+    // (the only normal growth) keep the aggregate and parse the new bytes.
+    if (!cached || st.size < cached.size || (st.size === cached.size && st.mtimeMs !== cached.mtimeMs)) {
+      cached = { mtimeMs: st.mtimeMs, size: st.size, agg: emptyAgg() };
+      usageCache.set(sessionFile, cached);
+    }
+    if (st.size > cached.agg.offset) {
+      const fd = openSync(sessionFile, 'r');
       try {
-        const entry = JSON.parse(lines[i]);
-        if (entry.type === 'compaction' && entry.usage) {
-          // Compaction is a real billed LLM call; price it at the model in
-          // effect when it ran (compaction entries carry no model of their own).
-          const u = entry.usage;
-          stats.tokens.input += u.input || 0;
-          stats.tokens.output += u.output || 0;
-          stats.tokens.cacheRead += u.cacheRead || 0;
-          stats.tokens.cacheWrite += u.cacheWrite || 0;
-          addCost(lastModel, u);
-          continue;
+        const buf = Buffer.alloc(st.size - cached.agg.offset);
+        const read = readSync(fd, buf, 0, buf.length, cached.agg.offset);
+        // Byte offsets, not char counts: JSONL may hold non-ASCII text.
+        const lastNl = buf.subarray(0, read).lastIndexOf(0x0a);
+        if (lastNl >= 0) {
+          accumulateUsage(cached.agg, buf.subarray(0, lastNl + 1).toString('utf-8'));
+          cached.agg.offset += lastNl + 1;
         }
-        if (entry.type !== 'message') continue;
-        stats.messageCount++;
-        const message = entry.message;
-        if (message?.role === 'assistant') {
-          stats.requestCount++;
-          lastModel = message.model || lastModel;
-          const usage = message.usage;
-          if (usage) {
-            stats.tokens.input += usage.input || 0;
-            stats.tokens.output += usage.output || 0;
-            stats.tokens.cacheRead += usage.cacheRead || 0;
-            stats.tokens.cacheWrite += usage.cacheWrite || 0;
-            addCost(message.model, usage);
-          }
-        } else if (message?.role === 'toolResult' && message.usage) {
-          // pi counts toolResult usage in its session stats — mirror it
-          const usage = message.usage;
-          stats.tokens.input += usage.input || 0;
-          stats.tokens.output += usage.output || 0;
-          stats.tokens.cacheRead += usage.cacheRead || 0;
-          stats.tokens.cacheWrite += usage.cacheWrite || 0;
-        }
-      } catch (lineErr) { log.utils.error('Failed to parse session usage line:', lineErr); continue; }
+      } finally { closeSync(fd); }
+    }
+    cached.mtimeMs = st.mtimeMs;
+    cached.size = st.size;
+    stats.tokens = { ...cached.agg.tokens };
+    stats.messageCount = cached.agg.messageCount;
+    stats.requestCount = cached.agg.requestCount;
+    for (const [model, b] of cached.agg.billable) {
+      stats.cost += b.piCost + (price ? price(model || undefined, b.priced) : 0);
     }
   } catch (err) { log.utils.error('Failed to read session usage:', err); }
   return stats;
