@@ -4,6 +4,8 @@
  * 1. listRuns prefers <runId>.summary.json and returns only summary fields
  * 2. legacy runs (full record only) still list
  * 3. hasRuns is a directory check, no parsing
+ * 4. pickTaskRuns keeps each task's latest run even when a high-frequency
+ *    task fills the newest-N window
  *
  * Run: npx tsx cypress/component/support/scheduler-runs.check.ts
  */
@@ -22,7 +24,7 @@ function check(label: string, cond: boolean) {
   if (!cond) failures++;
 }
 
-const { listRuns, hasRuns } = await import(join(REPO, 'src/backend/scheduler.ts'));
+const { listRuns, hasRuns, pickTaskRuns } = await import(join(REPO, 'src/backend/scheduler.ts'));
 
 const runsDir = join(stateDir, 'users', 'tester', 'scheduled-task-logs');
 const taskDir = join(runsDir, 'task-1');
@@ -55,6 +57,19 @@ check('legacy record keeps its error', runs[0]?.error === 'boom');
 check('hasRuns true for a task with runs', hasRuns('tester', 'task-1'));
 check('hasRuns false for an unknown task', !hasRuns('tester', 'nope'));
 check('hasRuns rejects unsafe ids', !hasRuns('tester', '../task-1'));
+
+// A busy task fills the window; the slow task's latest run must still appear.
+const rec = (taskId: string, startedAt: number) => ({
+  runId: `${taskId}-${startedAt}`, taskId, startedAt, status: 'success' as const,
+});
+const busy = Array.from({ length: 50 }, (_, i) => rec('busy', 10_000 - i));
+const slowLatest = rec('slow', 5_000);
+const slowOlder = rec('slow', 4_000);
+const picked = pickTaskRuns([...busy, slowLatest, slowOlder], 50);
+check('window keeps its newest run', picked[0]?.startedAt === 10_000);
+check('slow task latest run survives a full window', picked.some((r) => r.runId === slowLatest.runId));
+check('only the slow task latest run is added', picked.filter((r) => r.taskId === 'slow').length === 1);
+check('picked runs stay newest first', picked.every((r, i) => i === 0 || picked[i - 1].startedAt >= r.startedAt));
 
 rmSync(stateDir, { recursive: true, force: true });
 if (failures) {

@@ -97,7 +97,7 @@ import type { UserSession } from './user-session.js';
 import {
   Scheduler,
   listTasks, getTask, saveTask, deleteTask, validateTaskInput, canManageTask,
-  listRuns, readRunLog,
+  listRuns, pickTaskRuns, readRunLog,
   type ScheduledTask,
 } from './scheduler.js';
 import { randomUUID, createHash } from 'crypto';
@@ -2730,7 +2730,7 @@ ${text.trim()}`).catch((err) => settle(err as Error));
   // ── Scheduled tasks ──
   route({
     method: 'GET', path: API.scheduler.tasks, template: `${API_PREFIX}/scheduler/tasks`,
-    role: 'chat', tag: 'Scheduler', summary: 'List tasks and the 50 most recent runs',
+    role: 'chat', tag: 'Scheduler', summary: 'List tasks and recent runs (50 newest plus each task\'s latest)',
     handler: async (c) => {
       const admin = canRunTaskScripts(getUserRole(c.user));
       const tasks = listTasks(c.user).map((task) => {
@@ -2738,7 +2738,10 @@ ${text.trim()}`).catch((err) => settle(err as Error));
         const { seedScript: _seedScript, resultScript: _resultScript, ...safeTask } = task;
         return safeTask;
       });
-      sendJSON(c.res, { success: true, data: { tasks, runs: listRuns(c.user, undefined, 50) } });
+      // A global tail hides slow tasks when one task runs often, so keep
+      // each task's latest run even when it falls outside the window.
+      const runs = pickTaskRuns(listRuns(c.user, undefined, Infinity), 50);
+      sendJSON(c.res, { success: true, data: { tasks, runs } });
     },
   });
 

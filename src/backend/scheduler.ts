@@ -225,6 +225,20 @@ export function listRuns(user: string, taskId?: string, limit = 100): TaskRunRec
   return out.slice(0, limit);
 }
 
+/** Keep the newest `limit` runs, but never drop a task's latest run just
+ *  because one high-frequency task fills the window. `runs` must be newest
+ *  first (as listRuns returns them). */
+export function pickTaskRuns(runs: TaskRunRecord[], limit: number): TaskRunRecord[] {
+  const picked = runs.slice(0, limit);
+  const covered = new Set(picked.map((r) => r.taskId));
+  for (const r of runs) {
+    if (covered.has(r.taskId)) continue;
+    covered.add(r.taskId);
+    picked.push(r);
+  }
+  return picked.sort((a, b) => b.startedAt - a.startedAt);
+}
+
 /** Whether a task has ever produced a run — a directory listing, no parse. */
 export function hasRuns(user: string, taskId: string): boolean {
   if (!isSafeId(taskId)) return false;
