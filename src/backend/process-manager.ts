@@ -155,23 +155,6 @@ export class ProcessManager {
       }, this.defaultIdleTimeoutMs, {
         onModelChanged: (file, model) => saveSpawnOpts(user, file, { model: `${model.provider}/${model.id}` }),
       });
-      // pi restores the session's own model_change; if that failed (provider
-      // auth unavailable) or the file disagrees, reapply the persisted model.
-      // A model that is gone stays on pi's choice rather than blocking spawn.
-      const want = saved?.model;
-      if (want && sessionFile) {
-        const slash = want.indexOf('/');
-        const provider = slash > 0 ? want.slice(0, slash) : '';
-        const id = slash > 0 ? want.slice(slash + 1) : want;
-        const current = session.state.sessionState?.model;
-        if (provider && (!current || current.provider !== provider || current.id !== id)) {
-          try {
-            if (await session.waitForModel(provider, id)) await session.setSessionModel(provider, id);
-          } catch (err: any) {
-            log.processMgr.warn(`Could not restore model ${want} for ${user}: ${err?.message || err}`);
-          }
-        }
-      }
 
       session.onIdle(() => {
         const file = session.routedSessionFile();
@@ -213,6 +196,26 @@ export class ProcessManager {
           setTimeout(() => reject(new Error('pi RPC startup timeout (60s) — provider may be wedged')), 90_000);
         });
         await Promise.race([session.start(), timeout]);
+
+        // pi restores the session's own model_change; if that failed (provider
+        // auth unavailable) or the file disagrees, reapply the persisted model.
+        // A model that is gone stays on pi's choice rather than blocking spawn.
+        // MUST run after start(): waitForModel polls the RPC process, which
+        // does not exist before it.
+        const want = saved?.model;
+        if (want && sessionFile) {
+          const slash = want.indexOf('/');
+          const provider = slash > 0 ? want.slice(0, slash) : '';
+          const id = slash > 0 ? want.slice(slash + 1) : want;
+          const current = session.state.sessionState?.model;
+          if (provider && (!current || current.provider !== provider || current.id !== id)) {
+            try {
+              if (await session.waitForModel(provider, id)) await session.setSessionModel(provider, id);
+            } catch (err: any) {
+              log.processMgr.warn(`Could not restore model ${want} for ${user}: ${err?.message || err}`);
+            }
+          }
+        }
       } catch (err) {
         log.processMgr.error(`Failed to start pi process for session (${user}):`, err);
         session.stop().catch(() => {});
