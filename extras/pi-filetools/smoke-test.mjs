@@ -163,6 +163,23 @@ assert(!entries2.some((e) => e.type === "file_change" && e.data.path.endsWith("f
   "OTHER session's deletion leaked into session 2 chat");
 console.log("smoke-test OK: cross-session deletion suppression (deleted-file ledger guard)");
 
+// -- Case 5b: cross-session CREATION suppression --
+// The other instance created a file inside OUR command window: we have no
+// baseline stat for it, which used to smuggle it past the ledger guard so
+// the creation was posted as ours (created-file leak).
+entries2.length = 0;
+fire2("tool_execution_start", { toolName: "bash", toolCallId: "x3b", args: { command: "sleep" } }, {});
+// other instance creates (and claims) it while our command runs
+fireBash("x3b-other", "echo created > f-created.txt", () => { writeFileSync(join(work, "f-created.txt"), "created\n"); });
+fire2("tool_execution_end", { toolName: "bash", toolCallId: "x3b" }, {});
+assert(!entries2.some((e) => e.type === "file_change" && e.data.path.endsWith("f-created.txt")),
+  "OTHER session's creation leaked into session 2 chat");
+const jsonlCase5b = readFileSync(join(agentDir, "file-changes", "session-test-2.jsonl"), "utf-8")
+  .trim().split("\n").map((l) => JSON.parse(l));
+assert(!jsonlCase5b.some((e) => e.path.endsWith("f-created.txt")),
+  "OTHER session's creation leaked into session 2 JSONL");
+console.log("smoke-test OK: cross-session creation suppression (created-file ledger guard)");
+
 // ── Case 6: edit inside a directory the command cd's into ──
 // A heredoc script writing a RELATIVE path has no parseable write target,
 // and the cwd sweep never sees a tree the command cd'd into — so a

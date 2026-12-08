@@ -96,15 +96,20 @@ export default function (pi: any) {
 	const ledgerPath = join(agentDir(), "file-changes", ".changes-ledger.jsonl");
 	const ledgerSeen = new Map<string, number>();
 	let ledgerMtimeMs = 0;
+	let ledgerSize = -1;
 	const LEDGER_WINDOW_MS = 2000;
 	const loadLedger = (): void => {
 		// Rare reads: the file only changes via writeChange; reload it when
-		// its mtime moved. ponytail: reads the whole file; tail-truncate the
+		// its mtime moved. Size is part of the check because an append in
+		// the same timestamp tick keeps the mtime identical - the claim
+		// would otherwise be invisible and got cross-posted.
+		// ponytail: reads the whole file; tail-truncate the
 		// ledger if envs with very long sessions ever grow it big.
 		try {
 			const st = statSync(ledgerPath);
-			if (st.mtimeMs !== ledgerMtimeMs) {
+			if (st.mtimeMs !== ledgerMtimeMs || st.size !== ledgerSize) {
 				ledgerMtimeMs = st.mtimeMs;
+				ledgerSize = st.size;
 				ledgerSeen.clear();
 				for (const line of readFileSync(ledgerPath, "utf-8").split("\n")) {
 					if (!line.trim()) continue;
@@ -120,7 +125,11 @@ export default function (pi: any) {
 		try {
 			appendFileSync(ledgerPath, JSON.stringify({ ts: mtimeMs, path }) + "\n");
 			ledgerSeen.set(path, mtimeMs);
-			try { ledgerMtimeMs = statSync(ledgerPath).mtimeMs; } catch { ledgerMtimeMs = 0; }
+			try {
+				const st = statSync(ledgerPath);
+				ledgerMtimeMs = st.mtimeMs;
+				ledgerSize = st.size;
+			} catch { ledgerMtimeMs = 0; ledgerSize = -1; }
 		} catch {}
 	};
 	// Another session reported a change to `path` at ~this file's mtime?
@@ -328,9 +337,20 @@ export default function (pi: any) {
 			}
 			updateCache(path, newContent);
 		};
+		// Cross-session guard: when some OTHER filetools instance of this env
+		// already emitted a change for a file at ~this mtime, it was that
+		// session's turn, not ours - never post it here (no chat card, no own
+		// JSONL record). It applies to EVERY change kind: a file another
+		// session created (or deleted) inside our command window has no
+		// baseline stat to compare, so a missing `before` entry says nothing
+		// about which session wrote it.
+		loadLedger();
+		const skipClaimed = (path: string, at: number): boolean => ledgerHasRecentEntry(path, at);
 		for (const [path, oldContent] of snap.candidates) {
 			let newContent: string | null = null;
-			try { newContent = readText(path, statSync(path).size); } catch {}
+			let mtimeMs = 0;
+			try { const st = statSync(path); mtimeMs = st.mtimeMs; newContent = readText(path, st.size); } catch {}
+			if (mtimeMs && skipClaimed(path, mtimeMs)) continue;
 			emit(path, oldContent ?? contentCache.get(path)?.content, newContent, oldContent !== undefined || contentCache.has(path), "bash");
 		}
 		// 2) Sweep the cwd tree (and every cd'd-into tree) for changes the
@@ -345,13 +365,6 @@ export default function (pi: any) {
 		const paths = snap.truncated || capped
 			? new Set<string>([...after.keys()].filter((p) => before.has(p)))
 			: new Set<string>([...before.keys(), ...after.keys()]);
-		// Cross-session guard: when some OTHER filetools instance of this env
-		// already emitted a change for a file at ~this mtime, it was that
-		// session's turn, not ours — never post it here (no chat card, no own
-		// JSONL record). Only fresh changes with no ledger entry within the
-		// window can still be attributed to a session's command.
-		loadLedger();
-		const skipClaimed = (path: string, at: number): boolean => ledgerHasRecentEntry(path, at);
 		for (const path of paths) {
 			const b = before.get(path);
 			const a = after.get(path);
@@ -359,11 +372,14 @@ export default function (pi: any) {
 			// rewrite can land in the same filesystem clock tick (tmpfs does
 			// this), so a freshly stamped file is verified by content instead.
 			if (b && a && b.mtimeMs === a.mtimeMs && b.size === a.size && a.mtimeMs < snap.at - 2000) continue;
-			// Deletion by another session: no stat left to compare — compare the
-			// snapshot's baseline mtime against the ledger (the old statSync call
-			// threw on deleted files, so guard silently never fired).
-			if (b && !a && skipClaimed(path, b.mtimeMs)) { contentCache.delete(path); continue; }
-			if (b && a && skipClaimed(path, a.mtimeMs)) { updateCache(path, readText(path, a.size)); continue; }
+			// Claimed by another session (deletions compare the baseline mtime,
+			// there is no post stat left): keep our cache consistent with the
+			// file so a later command diffs against what is actually on disk.
+			if (skipClaimed(path, a ? a.mtimeMs : b!.mtimeMs)) {
+				if (a) updateCache(path, readText(path, a.size));
+				else contentCache.delete(path);
+				continue;
+			}
 			let newContent: string | null = null;
 			if (a) { newContent = readText(path, a.size); if (newContent === null) { contentCache.delete(path); continue; } }
 			emit(path, contentCache.get(path)?.content, newContent, !!b, "bash");
