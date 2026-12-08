@@ -234,13 +234,37 @@ html, body {
 .session-tab-pin .session-tab-pin-icon { font-size: 0.6rem; display: block; }
 .session-tab-close:hover { color: var(--c-danger); }
 
+// :focus-within keeps a mouse-clicked pin focused, which would leave the delete
+// button on show; only keyboard focus should reveal a row's actions.
 .session-tab-item:hover .session-tab-pin,
 .session-tab-item:hover .session-tab-close,
-.session-tab-item:focus-within .session-tab-pin,
-.session-tab-item:focus-within .session-tab-close { opacity: 1; }
+.session-tab-item:has(:focus-visible) .session-tab-pin,
+.session-tab-item:has(:focus-visible) .session-tab-close { opacity: 1; }
 
-.session-tab-item:hover .session-tab,
-.session-tab-item:focus-within .session-tab { padding-right: 2.2rem; }
+// A pinned row keeps its pin on show: the rail should read at a glance, and the
+// label always reserves the room for it.
+.session-tab-item.pinned > .session-tab-pin { opacity: 1; }
+
+@media (hover: hover) {
+  .session-tab-item:hover .session-tab,
+  .session-tab-item:has(:focus-visible) .session-tab,
+  .session-tab-item.pinned .session-tab { padding-right: 2.2rem; }
+}
+
+// No hover on touch: the row actions stay visible, get real tap targets and a
+// gap between them, and the label keeps room for good.
+@media (hover: none) {
+  .session-tab { padding-right: 3.6rem; }
+  .session-tab-pin,
+  .session-tab-close {
+    width: 1.7rem;
+    height: 1.9rem;
+    opacity: 1;
+  }
+  .session-tab-pin { right: 1.9rem; }
+  .session-tab-pin .session-tab-pin-icon { font-size: 0.8rem; }
+  .session-tab-close .session-tab-close-icon { font-size: 0.7rem; }
+}
 
 // The mobile bar already names the session, and the brand text would eat the
 // room the header actions need.
