@@ -1544,10 +1544,13 @@ html, body {
   font-family: var(--font-mono, monospace);
   font-size: 0.7rem;
 
+  // MCP tool names are long: let them shrink and wrap instead of pushing the
+  // header (and the pane) wider than the viewport.
   .tool-call-name {
     color: var(--c-info);
     font-weight: 600;
-    flex-shrink: 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .tool-call-cmd {
