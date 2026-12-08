@@ -227,9 +227,9 @@ html, body {
 
   &:hover { color: var(--c-text); background: var(--c-hover-tint-2); }
 }
-.session-tab-pin { right: 1.15rem; }
+.session-tab-pin { right: 0.1rem; }
 .session-tab-pin.pinned { color: var(--c-warning); }
-.session-tab-close { right: 0.1rem; }
+.session-tab-close { right: 1.15rem; }
 .session-tab-close .session-tab-close-icon { font-size: 0.55rem; display: block; }
 .session-tab-pin .session-tab-pin-icon { font-size: 0.6rem; display: block; }
 .session-tab-close:hover { color: var(--c-danger); }
@@ -261,7 +261,8 @@ html, body {
     height: 1.9rem;
     opacity: 1;
   }
-  .session-tab-pin { right: 1.9rem; }
+  .session-tab-pin { right: 0.1rem; }
+  .session-tab-close { right: 1.9rem; }
   .session-tab-pin .session-tab-pin-icon { font-size: 0.8rem; }
   .session-tab-close .session-tab-close-icon { font-size: 0.7rem; }
 }
