@@ -190,7 +190,7 @@ export const Header: React.FC<HeaderProps> = ({
               className={`status-badge status-badge--action status-${statusType}`}
               onClick={() => { if (activeView !== 'status') onViewChange('status'); }}
               aria-current={activeView === 'status' ? 'page' : undefined}
-              title="Open the status page"
+              data-tooltip="Open the status page"
             >
               <span className={`connection-dot dot-${dotClass}`} />
               {statusText}
@@ -243,7 +243,7 @@ export const Header: React.FC<HeaderProps> = ({
                   type="button"
                   className="chrome-context-title-link"
                   onClick={() => onViewChange('chat')}
-                  title="Open this session's chat"
+                  data-tooltip="Open this session's chat"
                 >
                   {displayName}
                 </button>

@@ -65,7 +65,7 @@ export const PersonaMenu: React.FC<{
         data-dropdown-toggle
         aria-expanded="false"
         aria-haspopup="true"
-        title="Persona of this session"
+        data-tooltip="Persona of this session"
         disabled={changing}
       >
         <i className="fa-solid fa-user-tie" aria-hidden="true" />

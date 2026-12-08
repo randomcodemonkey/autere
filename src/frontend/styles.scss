@@ -155,39 +155,8 @@ html, body {
   display: flex;
   align-items: center;
   min-width: 0;
-
-  // Full session name on hover: the row label itself ellipsizes.
-  &::after {
-    content: attr(data-tooltip);
-    position: absolute;
-    z-index: var(--a-z-dropdown);
-    top: calc(100% + 0.35rem);
-    left: 50%;
-    width: max-content;
-    max-width: min(24rem, calc(100vw - 1rem));
-    padding: 0.45rem 0.65rem;
-    border: 1px solid var(--c-border);
-    border-radius: var(--a-radius-sm);
-    background: var(--c-surface);
-    color: var(--c-text);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-    font-size: var(--a-fs-sm);
-    line-height: 1.35;
-    text-align: center;
-    white-space: normal;
-    overflow-wrap: anywhere;
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-    transform: translate(-50%, 0.15rem);
-    transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s;
-  }
-
-  &:hover::after, &:focus-within::after {
-    opacity: 1;
-    visibility: visible;
-    transform: translate(-50%, 0);
-  }
+  // The full session name rides data-tooltip; aurora draws it (placed inside
+  // the viewport, so the rail's overflow cannot clip it).
 }
 
 .session-tab {
