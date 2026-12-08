@@ -1514,21 +1514,32 @@ html, body {
   font-family: var(--font-mono, monospace);
   font-size: 0.7rem;
 
-  // MCP tool names are long: let them shrink and wrap instead of pushing the
-  // header (and the pane) wider than the viewport.
+  // Gear and tool name stay on one line: a name too wide for the row (a long
+  // MCP tool, a narrow pane) ellipsizes rather than wrapping per character or
+  // widening the pane.
+  > i,
+  .tool-call-name {
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  // Never shrink a short name to make room for the command text; cap it so a
+  // long one ellipsizes instead of starving the command of space.
   .tool-call-name {
     color: var(--c-info);
     font-weight: 600;
-    min-width: 0;
-    overflow-wrap: anywhere;
+    max-width: 45%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .tool-call-cmd {
     color: var(--c-text-faint);
+    flex: 1 1 0%;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    min-width: 0;
     cursor: pointer;
 
     // Expanded: wrap onto as many lines as needed
