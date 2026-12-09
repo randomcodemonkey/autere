@@ -297,11 +297,15 @@ function loadRouterConfig(): RouterConfig {
 /**
  * Discover image models from 9router. Selection precedence:
  * PI_IMAGES_MODEL env > config.imageModel > first discovered model.
- * A configured model that is no longer available falls back to discovery.
+ * A configured model wins over discovery even when the catalog does not flag
+ * it: 9router marks new image models late (or never), and silently swapping in
+ * another model is worse than an error naming the one that was asked for.
  */
-async function resolveImageModel(config: RouterConfig): Promise<string> {
+export async function resolveImageModel(config: RouterConfig): Promise<string> {
 	const envModel = process.env.PI_IMAGES_MODEL;
 	if (envModel) return envModel;
+	// Trust an explicit pick before fetching the catalog at all.
+	if (config.imageModel) return config.imageModel;
 
 	let models: { id: string; capabilities?: { imageOutput?: boolean } }[] = [];
 	try {
@@ -318,10 +322,6 @@ async function resolveImageModel(config: RouterConfig): Promise<string> {
 	}
 
 	const imageModels = models.filter((m) => m.capabilities?.imageOutput).map((m) => m.id);
-	if (config.imageModel) {
-		if (imageModels.includes(config.imageModel)) return config.imageModel;
-		console.error(`[pi-images] Configured image model "${config.imageModel}" not found or not image-capable, falling back to discovery`);
-	}
 	if (imageModels.length > 0) return imageModels[0];
 	return "";
 }
@@ -509,7 +509,7 @@ export default function (pi: ExtensionAPI) {
 						{
 							type: "text",
 							text: "Error: no image-generation model available on 9router. " +
-								"Configure an upstream image model (capabilities.imageOutput) or set PI_IMAGES_MODEL.",
+								"Set an image model in Settings -> Images, or add an upstream with capabilities.imageOutput.",
 						},
 					],
 					details: {},

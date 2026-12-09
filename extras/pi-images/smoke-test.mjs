@@ -1,8 +1,9 @@
 // Run: npx tsx smoke-test.mjs  (from extras/pi-images)
 // Asserts scrubFetch behavior: passthrough perf, structural image detection,
-// fresh-image demotion, eviction, reasoning_effort scrub.
+// fresh-image demotion, eviction, reasoning_effort scrub; and image model
+// selection (a configured model wins over discovery).
 import assert from "node:assert";
-import { scrubFetch } from "./index.ts";
+import { scrubFetch, resolveImageModel } from "./index.ts";
 
 const origFetch = globalThis.fetch;
 let captured;
@@ -81,7 +82,27 @@ try {
 	assert.ok(!("reasoning_effort" in p4), "reasoning_effort scrubbed");
 	assert.strictEqual(p4.stream, true);
 
-	console.log("smoke-test: all 4 cases OK");
+	// 5. A configured image model wins even when the catalog does not flag it:
+	// 9router lists new image models late, so discovery must not override a pick.
+	const chatStub = globalThis.fetch;
+	globalThis.fetch = async () =>
+		new Response(JSON.stringify({ data: [{ id: "openrouter/other", capabilities: { imageOutput: true } }] }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	assert.strictEqual(
+		await resolveImageModel({ baseUrl: "https://9r", apiKey: "x", imageModel: "openrouter/google/gemini-nano-banana-3" }),
+		"openrouter/google/gemini-nano-banana-3",
+		"configured model must not be swapped for a discovered one",
+	);
+	assert.strictEqual(
+		await resolveImageModel({ baseUrl: "https://9r", apiKey: "x" }),
+		"openrouter/other",
+		"discovery still picks an image-capable model when nothing is configured",
+	);
+	globalThis.fetch = chatStub;
+
+	console.log("smoke-test: all 5 cases OK");
 } finally {
 	globalThis.fetch = origFetch;
 }
