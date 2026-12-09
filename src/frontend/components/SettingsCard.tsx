@@ -837,6 +837,45 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
       );
     }
 
+    // One size select per image model: { [modelId]: '1K' | '2K' | '4K' }.
+    // Empty = auto (the model's own default), so the entry is dropped.
+    if (field.type === 'imageSizes') {
+      const sizes: Record<string, string> = value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, string> : {};
+      const options = field.options || [];
+      const setSize = (model: string, size: string) => {
+        const next: Record<string, string> = { ...sizes };
+        if (size) next[model] = size;
+        else delete next[model];
+        handleChange(field.key, next);
+      };
+      return (
+        <FieldShell key={field.key} field={field}>
+          {options.length === 0 ? (
+            <div className="field-hint">No image models discovered on 9router.</div>
+          ) : (
+            <div className="image-size-rows">
+              {options.map((opt) => (
+                <div className="image-size-row" key={opt.value}>
+                  <span className="image-size-model" title={opt.value}>{opt.label}</span>
+                  <select
+                    className="select"
+                    aria-label={`Default size for ${opt.label}`}
+                    value={sizes[opt.value] || ''}
+                    onChange={(e) => setSize(opt.value, e.target.value)}
+                  >
+                    <option value="">Auto</option>
+                    {['1K', '2K', '4K'].map((size) => (
+                      <option key={size} value={size}>{size}</option>
+                    ))}
+                  </select>
+                </div>
+              ))}
+            </div>
+          )}
+        </FieldShell>
+      );
+    }
+
     if (field.type === 'mcpServers') {
       return <McpServersSection key={field.key} field={field} value={value} onChange={handleChange} />;
     }

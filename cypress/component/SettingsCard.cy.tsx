@@ -172,6 +172,52 @@ describe('SettingsCard number fields', () => {
   });
 });
 
+describe('SettingsCard per-model image sizes', () => {
+  const sizeSchema: SettingSection[] = [{
+    id: 'images',
+    label: 'Images',
+    fields: [
+      { key: 'imageModel', label: 'Image Model', type: 'select' as const,
+        options: [{ value: 'model-a', label: 'Model A' }, { value: 'model-b', label: 'Model B' }] },
+      { key: 'imageSizes', label: 'Default size per image model', type: 'imageSizes' as const,
+        options: [{ value: 'model-a', label: 'Model A' }, { value: 'model-b', label: 'Model B' }],
+        description: 'Auto = the model default' },
+    ],
+  }];
+
+  it('renders one size select per model and saves the map without Auto entries', () => {
+    let savedBody: any = null;
+    cy.window({ log: false }).then((win) => {
+      win.fetch = (input: any, init: any) => {
+        const u = String(input);
+        let data: any = { success: true };
+        if (u.includes('/api/v1/settings/schema')) data = { success: true, data: [...sizeSchema, ...backendSections] };
+        else if (u.includes('/api/v1/settings') && init?.method === 'PUT') {
+          savedBody = JSON.parse(init.body);
+          data = { success: true };
+        } else if (u.includes('/api/v1/settings')) {
+          data = { success: true, data: { imageModel: 'model-a', imageSizes: { 'model-a': '2K' } } };
+        } else if (u.includes('/api/v1/extensions/packages')) data = { success: true, data: { available: [] } };
+        return Promise.resolve({ json: () => Promise.resolve(data) } as any);
+      };
+    });
+    cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
+
+    cy.get('.image-size-row').should('have.length', 2);
+    cy.get('.image-size-row').eq(0).find('select').should('have.value', '2K');
+    cy.get('.image-size-row').eq(0).find('select option').should('have.length', 4); // Auto + 1K/2K/4K
+    cy.get('.image-size-row').eq(1).find('select').should('have.value', '');
+
+    // model-b -> 4K, model-a -> Auto (the entry disappears)
+    cy.get('.image-size-row').eq(1).find('select').select('4K');
+    cy.get('.image-size-row').eq(0).find('select').select('Auto');
+    cy.contains('button', 'Save').click();
+    cy.wrap(null).should(() => {
+      expect(savedBody.imageSizes).to.deep.equal({ 'model-b': '4K' });
+    });
+  });
+});
+
 describe('SettingsCard side menu', () => {
   const twoSectionSchema = [
     { id: 'images', label: 'Images', fields: [ { key: 'imageModel', label: 'Image Model', type: 'select' as const, options: [] } ] },

@@ -49,13 +49,19 @@ html, body {
 // -- App shell -----------------------------------------------------------------
 // The frame is aurora's .chrome--pinned: bars stay put, the view inside the
 // sheet owns its scroll (the chat input has to stay reachable).
-// The sheet already carries the frame's gutter (aurora .chrome-content); this
-// is the app's own row: no padding of its own, or the two would stack.
+// The sheet carries aurora's gutter on desktop; on phones autere opts out to
+// keep the chat full bleed, so the app row must not add padding of its own.
 .container {
   flex: 1;
   min-height: 0;
   min-width: 0;
   display: flex;
+}
+
+// Autere wants the full-bleed chat on phones; aurora's phone gutter is the
+// standard, so this is the app's deliberate override.
+@media (max-width: 768px) {
+  .chrome-content { padding: 0; }
 }
 
 // -- Status Badge ---------------------------------------------------------------
@@ -2179,6 +2185,34 @@ html, body {
   font-size: 0.85rem;
   color: var(--c-text-2);
   margin-bottom: 0.5rem;
+}
+
+// Settings -> Images: one default resolution per image model
+.image-size-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-width: 32rem;
+}
+
+.image-size-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+
+  .select {
+    flex: 0 0 6rem;
+  }
+}
+
+.image-size-model {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8rem;
+  color: var(--c-text-2);
 }
 
 .models-default-badge,

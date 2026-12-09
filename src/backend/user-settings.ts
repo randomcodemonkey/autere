@@ -266,14 +266,26 @@ function applySettingsToPiEnv(user: string, settings: UserSettings): void {
       invalidateCache(configPath);
     }
     // Write pi-images image model selection into the env's 9router-config.json
-    if ('imageModel' in settings) {
+    if ('imageModel' in settings || 'imageSizes' in settings) {
       const configPath = join(envDir, '9router-config.json');
       let config: UserSettings = {};
       if (existsSync(configPath)) {
         try { config = JSON.parse(readFileSync(configPath, 'utf-8')); } catch {}
       }
-      config.imageModel = settings.imageModel || '';
+      if ('imageModel' in settings) config.imageModel = settings.imageModel || '';
       if ('imageExtraPrompt' in settings) config.imageExtraPrompt = settings.imageExtraPrompt || '';
+      if ('imageSizes' in settings) {
+        // Drop empty/"auto" entries so the config only carries real picks.
+        const sizes = settings.imageSizes;
+        const kept: Record<string, string> = {};
+        if (sizes && typeof sizes === 'object' && !Array.isArray(sizes)) {
+          for (const [model, size] of Object.entries(sizes as Record<string, unknown>)) {
+            const value = String(size ?? '').trim().toUpperCase();
+            if (value === '1K' || value === '2K' || value === '4K') kept[model] = value;
+          }
+        }
+        config.imageSizes = kept;
+      }
       const tmp = join(envDir, `.9router-config-tmp-${randomUUID()}`);
       writeFileSync(tmp, JSON.stringify(config, null, 2), 'utf-8');
       renameSync(tmp, configPath);
@@ -973,6 +985,9 @@ function getUserSettingsDefaults(user: string): UserSettings {
   // pi-images: selected image model (stored in 9router-config.json)
   defaults.imageModel = nineRouterConfig?.imageModel || '';
   defaults.imageExtraPrompt = nineRouterConfig?.imageExtraPrompt ?? undefined;
+  defaults.imageSizes = nineRouterConfig?.imageSizes && typeof nineRouterConfig.imageSizes === 'object'
+    ? nineRouterConfig.imageSizes
+    : {};
 
   // Image pipeline toggles default to enabled — must be explicit so the
   // settings UI shows them as on when unset (undefined renders as off).
@@ -1113,6 +1128,15 @@ export async function getUserSettingsSchema(user: string, imageModelOptions: { v
           type: 'text' as const,
           description: `Model id used for image generation (provider "${provider}" — no discovery available). Must match a model the provider offers; image generation fails without it.`,
         },
+        // Per-model sizes need 9router's model ids; elsewhere the model is a
+        // single hand-typed id and the size would have nowhere to attach.
+        ...(is9router ? [{
+          key: 'imageSizes',
+          label: 'Default size per image model',
+          type: 'imageSizes' as const,
+          options: imageModelOptions,
+          description: 'Resolution requested from each image model when an image is generated without an explicit size. Auto = whatever the model does by itself. Only 1K, 2K and 4K are sent; a model that rejects the value answers with an error instead of an image.',
+        }] : []),
         {
           key: 'imageExtraPrompt',
           label: 'Extra Image Prompt',

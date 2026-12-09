@@ -11,7 +11,7 @@ export const SESSION_TAB_LIMIT_DEFAULT = 8;
 export interface SettingField {
   key: string;
   label: string;
-  type: 'text' | 'password' | 'number' | 'toggle' | 'select' | 'list' | 'packages' | 'textarea' | 'perModel' | 'folderIgnores' | 'mcpServers';
+  type: 'text' | 'password' | 'number' | 'toggle' | 'select' | 'list' | 'packages' | 'textarea' | 'perModel' | 'imageSizes' | 'folderIgnores' | 'mcpServers';
   min?: number;
   max?: number;
   placeholder?: string;
@@ -21,6 +21,7 @@ export interface SettingField {
   description?: string;
   listPlaceholder?: string;
   listAddLabel?: string;
+  /** One size select per option (type 'imageSizes'): { [modelId]: '1K'|'2K'|'4K' } */
   /** Renderer config for type 'perModel': one control per entry of enabledModels */
   perModel?: {
     control: 'select' | 'number';

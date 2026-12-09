@@ -2353,6 +2353,12 @@ ${text.trim()}`).catch((err) => settle(err as Error));
         if (imageModelOptions.length === 0) {
           imageModelOptions.push(...fallbackImageModelOption(sessionModel).map((m) => ({ value: m.id, label: m.label })));
         }
+        // A hand-typed model (9router flags new image models late or never)
+        // still needs its row in the per-model size list.
+        const configuredImageModel = getUserSetting(c.user, 'imageModel', '');
+        if (configuredImageModel && !imageModelOptions.some((o) => o.value === configuredImageModel)) {
+          imageModelOptions.unshift({ value: configuredImageModel, label: `${configuredImageModel} (configured)` });
+        }
       }
       const schema = await getUserSettingsSchema(c.user, imageModelOptions);
       sendJSON(c.res, { success: true, data: schema });
@@ -2501,7 +2507,7 @@ ${text.trim()}`).catch((err) => settle(err as Error));
         // policy apply live, and notification toggles are read by the backend
         // when needed. Skip restarting pi for these settings.
         const onlyLiveApplyKeys = Object.keys(settings).every(
-          (k) => k === 'sessionTabLimit' || k.startsWith('autoDelete') || k === 'reserveTokensPercent' || k === 'reserveTokensPercentByModel' || k === 'summaryPromptExtra' || k === 'summaryPromptGuardTokens' || k.startsWith('janitor') || k.startsWith('notify') || isDeepStrictEqual(prev[k], (settings as any)[k])
+          (k) => k === 'sessionTabLimit' || k.startsWith('autoDelete') || k === 'imageSizes' || k === 'reserveTokensPercent' || k === 'reserveTokensPercentByModel' || k === 'summaryPromptExtra' || k === 'summaryPromptGuardTokens' || k.startsWith('janitor') || k.startsWith('notify') || isDeepStrictEqual(prev[k], (settings as any)[k])
         );
         if (onlyLiveApplyKeys) {
           sendJSON(c.res, { success: true });
