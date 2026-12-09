@@ -350,8 +350,10 @@ html, body {
   // Phones need the width for the chat input and filter rows: drop the chrome
   // gutters and let the content sheet run edge to edge. The container owns the
   // single small gutter around the cards.
-  // A thin frame keeps the theme image visible around the sheet.
-  .chrome-main { padding: 0 var(--a-space-1) var(--a-space-1); }
+  // A thin frame keeps the theme image visible around the sheet; the top gap
+  // also separates the mobile bar from the first card (aurora's phone gutter
+  // is zero here, since the sheet itself is full bleed in autere).
+  .chrome-main { padding: 0.25rem var(--a-space-1) var(--a-space-1); }
 
   // One column: a phone cannot split the status page in two.
   .status-view { grid-template-columns: minmax(0, 1fr); }
