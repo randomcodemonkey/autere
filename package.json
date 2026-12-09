@@ -36,7 +36,7 @@
     "web-push": "^3.6.7"
   },
   "devDependencies": {
-    "@randomcodemonkey/aurora": "https://github.com/randomcodemonkey/aurora/releases/download/v0.9.26/randomcodemonkey-aurora-0.9.26.tgz",
+    "@randomcodemonkey/aurora": "https://github.com/randomcodemonkey/aurora/releases/download/v0.9.27/randomcodemonkey-aurora-0.9.27.tgz",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/language": "^6.13.1",
