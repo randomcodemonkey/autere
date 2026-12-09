@@ -16,6 +16,8 @@ export interface SettingField {
   max?: number;
   placeholder?: string;
   options?: { value: string; label: string }[];
+  /** Render 'select' as a typeahead: free text, with options as suggestions. */
+  allowCustom?: boolean;
   description?: string;
   listPlaceholder?: string;
   listAddLabel?: string;

@@ -38,6 +38,106 @@ const FieldShell: React.FC<{ field: SettingField; children: React.ReactNode }> =
   </div>
 );
 
+/**
+ * Editable single-value picker: type any value, or pick a suggestion.
+ * Uses aurora's typeahead classes but NOT its [data-typeahead] behaviour —
+ * React keeps the state, since a discovered option's label is not its value.
+ */
+const ValueTypeahead: React.FC<{
+  value: string;
+  options: { value: string; label: string }[];
+  onChange: (value: string) => void;
+}> = ({ value, options, onChange }) => {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  // The input shows the option label, the stored value stays the option value.
+  const [text, setText] = useState(value);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const labelFor = (v: string) => options.find((o) => o.value === v)?.label ?? v;
+
+  // Follow outside changes (settings load, reset) without clobbering typing.
+  useEffect(() => {
+    setText((cur) => (cur === value || cur === labelFor(value) ? cur : labelFor(value)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [value, options]);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    return () => document.removeEventListener('mousedown', onDocDown);
+  }, [open]);
+
+  const q = text.trim().toLowerCase();
+  const matches = options.filter((o) => !q || o.value.toLowerCase().includes(q) || o.label.toLowerCase().includes(q));
+  // Empty value = auto-select; kept in the list so clearing stays one click.
+  const rows = [{ value: '', label: 'Auto (first available)' }, ...matches];
+
+  const pick = (v: string) => {
+    setText(labelFor(v));
+    onChange(v);
+    setOpen(false);
+    setActive(-1);
+  };
+
+  return (
+    <div className={`typeahead${open ? ' is-open' : ''}`} ref={boxRef}>
+      <div className="typeahead-control">
+        <input
+          className="typeahead-input"
+          value={text}
+          placeholder="Type a model id or pick one"
+          spellCheck={false}
+          role="combobox"
+          aria-expanded={open}
+          onFocus={() => setOpen(true)}
+          onChange={(e) => { setText(e.target.value); onChange(e.target.value); setOpen(true); setActive(-1); }}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+              e.preventDefault();
+              setOpen(true);
+              setActive((i) => {
+                const n = rows.length;
+                if (!n) return -1;
+                if (i < 0) return e.key === 'ArrowDown' ? 0 : n - 1;
+                return (i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+              });
+            } else if (e.key === 'Enter' && open && active >= 0 && active < rows.length) {
+              e.preventDefault();
+              pick(rows[active].value);
+            } else if (e.key === 'Escape') {
+              setOpen(false);
+              setActive(-1);
+            }
+          }}
+        />
+      </div>
+      <div className="typeahead-menu" role="listbox">
+        {rows.map((row, i) => (
+          <button
+            key={row.value || '__auto'}
+            type="button"
+            className={`typeahead-option${i === active ? ' is-active' : ''}${row.value === value ? ' is-selected' : ''}`}
+            role="option"
+            aria-selected={row.value === value}
+            onMouseDown={(e) => e.preventDefault()}
+            onMouseEnter={() => setActive(i)}
+            onClick={() => pick(row.value)}
+          >
+            {row.label}
+            {row.value && row.label !== row.value && <span className="typeahead-option-hint">{row.value}</span>}
+          </button>
+        ))}
+        {text.trim() && !matches.length && (
+          <div className="typeahead-empty">Not a known model — the typed id is used as is</div>
+        )}
+      </div>
+    </div>
+  );
+};
+
 type McpServerEditDraft = {
   name: string;
   type: 'stdio' | 'http';
@@ -617,6 +717,18 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
           </div>
           {field.description && <div className="field-hint">{field.description}</div>}
         </div>
+      );
+    }
+
+    if (field.type === 'select' && field.allowCustom) {
+      return (
+        <FieldShell key={field.key} field={field}>
+          <ValueTypeahead
+            value={value as string}
+            options={field.options || []}
+            onChange={(v) => handleChange(field.key, v)}
+          />
+        </FieldShell>
       );
     }
 

@@ -1103,9 +1103,10 @@ export async function getUserSettingsSchema(user: string, imageModelOptions: { v
           label: 'Image Model',
           type: 'select' as const,
           options: imageModelOptions,
+          allowCustom: true,
           description: imageModelOptions.length > 0
-            ? 'Model used to generate images (e.g. "draw me a panda"). Empty = auto-select the first available.'
-            : 'No image-capable models found on 9router. Add an upstream with image output support, then reload settings.',
+            ? 'Model used to generate images (e.g. "draw me a panda"). Pick one, or type any model id 9router offers. Empty = auto-select the first available.'
+            : 'No image-capable models found on 9router. Type the model id anyway if the upstream supports it, or add an upstream with image output support and reload settings.',
         } : {
           key: 'imageModel',
           label: 'Image Model',

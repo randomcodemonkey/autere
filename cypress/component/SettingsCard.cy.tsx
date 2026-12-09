@@ -53,6 +53,35 @@ describe('SettingsCard select fields', () => {
     cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
     cy.get('select.select').should('have.value', 'model-b');
   });
+
+  it('accepts a typed model id and still offers the discovered ones', () => {
+    const custom: SettingSection[] = [{
+      id: 'images',
+      label: 'Images',
+      fields: [{ key: 'imageModel', label: 'Image Model', type: 'select' as const,
+        options: [{ value: 'model-a', label: 'Model A' }], allowCustom: true }],
+    }];
+    cy.window({ log: false }).then((win) => {
+      win.fetch = (input: any) => {
+        const u = String(input);
+        const data = u.includes('/api/v1/settings/schema')
+          ? { success: true, data: [...custom, ...backendSections] }
+          : { success: true, data: { imageModel: '' } };
+        return Promise.resolve({ json: () => Promise.resolve(data) } as any);
+      };
+    });
+    cy.mount(<MemoryRouter><SettingsCard sseConnected={true} /></MemoryRouter>);
+
+    const input = () => cy.get('.typeahead-input');
+    input().click();
+    cy.get('.typeahead-option').should('have.length', 2); // auto + model-a
+    cy.get('.typeahead-option').contains('Model A').click();
+    input().should('have.value', 'Model A');
+
+    input().clear().type('openrouter/google/gemini-nano-banana-3');
+    input().should('have.value', 'openrouter/google/gemini-nano-banana-3');
+    cy.get('.typeahead-empty').should('contain', 'typed id is used as is');
+  });
 });
 
 describe('SettingsCard number fields', () => {
