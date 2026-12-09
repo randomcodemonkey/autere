@@ -36,6 +36,15 @@ rsync -a --delete dist-backend/ ~/dist-backend/
 # startup with ERR_MODULE_NOT_FOUND. The check is the truth - image-baked trees
 # are root-owned, so only install when something actually does not resolve.
 cp package.json package-lock.json "$HOME/dist/"
+# $HOME/node_modules must BE the link into ~/dist/node_modules: it sits in the
+# backend's resolution path, so a real directory there - an "npm install <pkg>"
+# run in $HOME by mistake - shadows every runtime dependency, and -n then turns
+# the old link into a nested one, which only fails much later and confusingly.
+if [ -d "$HOME/node_modules" ] && [ ! -L "$HOME/node_modules" ]; then
+  echo "build-dev: $HOME/node_modules is a real directory, not the link to dist/node_modules." >&2
+  echo "  Move it into the project that owns it (e.g. ~/code/.tools/<tool>), then re-run." >&2
+  exit 1
+fi
 ln -sfn "$HOME/dist/node_modules" "$HOME/node_modules"
 
 # Every runtime import has to resolve from the tree the backend will use.
