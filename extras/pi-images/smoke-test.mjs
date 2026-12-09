@@ -3,7 +3,7 @@
 // fresh-image demotion, eviction, reasoning_effort scrub; and image model
 // selection (a configured model wins over discovery).
 import assert from "node:assert";
-import { scrubFetch, resolveImageModel } from "./index.ts";
+import { scrubFetch, resolveImageModel, resolveImageSize, generateViaChat } from "./index.ts";
 
 const origFetch = globalThis.fetch;
 let captured;
@@ -102,7 +102,28 @@ try {
 	);
 	globalThis.fetch = chatStub;
 
-	console.log("smoke-test: all 5 cases OK");
+	// 6. Size: explicit arg > per-model default > none; junk never reaches the wire.
+	const cfg = { baseUrl: "https://9r", apiKey: "x", imageSizes: { "openrouter/nano": "4K" } };
+	assert.strictEqual(resolveImageSize(cfg, "openrouter/nano", "2k"), "2K", "explicit size wins, case-insensitive");
+	assert.strictEqual(resolveImageSize(cfg, "openrouter/nano"), "4K", "per-model default applies");
+	assert.strictEqual(resolveImageSize(cfg, "openrouter/other"), undefined, "no entry, no size");
+	assert.strictEqual(resolveImageSize(cfg, "openrouter/nano", "ultra"), "4K", "junk falls back to the configured default");
+	assert.strictEqual(resolveImageSize({ baseUrl: "", apiKey: "" }, "m", "1024x1536"), undefined, "pixel dims are not sizes");
+
+	// 7. The request carries the nested field the providers actually read.
+	globalThis.fetch = async (url, init) => {
+		captured = { url, init };
+		return new Response(
+			JSON.stringify({ choices: [{ message: { images: [{ image_url: { url: "data:image/png;base64,AAAA" } }] } }] }),
+			{ status: 200, headers: { "content-type": "application/json" } },
+		);
+	};
+	await generateViaChat({ baseUrl: "https://9r/v1", apiKey: "x" }, "openrouter/nano", "prompt", undefined, undefined, "4K");
+	assert.deepStrictEqual(JSON.parse(captured.init.body).image_config, { image_size: "4K" }, "size rides in image_config");
+	await generateViaChat({ baseUrl: "https://9r/v1", apiKey: "x" }, "openrouter/nano", "prompt");
+	assert.ok(!("image_config" in JSON.parse(captured.init.body)), "no image_config when no size is set");
+
+	console.log("smoke-test: all 7 cases OK");
 } finally {
 	globalThis.fetch = origFetch;
 }

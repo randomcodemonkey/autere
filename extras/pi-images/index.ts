@@ -7,7 +7,7 @@
  * multimodal models, and are renderable by dashboards (e.g. autere).
  *
  * Configuration (same source of truth as pi-9router-ext):
- *   - {PI_CODING_AGENT_DIR}/9router-config.json  → { baseUrl, apiKey, imageModel? }
+ *   - {PI_CODING_AGENT_DIR}/9router-config.json  → { baseUrl, apiKey, imageModel?, imageSizes? }
  *   - NINE_ROUTER_BASE_URL / NINE_ROUTER_API_KEY env overrides
  *   - Model selection precedence: PI_IMAGES_MODEL env > imageModel from
  *     9router-config.json > first capabilities.imageOutput model discovered
@@ -229,6 +229,21 @@ interface RouterConfig {
 	imageModel?: string;
 	/** Extra prompt appended to image operations (set via autere user settings) */
 	imageExtraPrompt?: string;
+	/** Default resolution per model id (set via autere user settings) */
+	imageSizes?: Record<string, string>;
+}
+
+const IMAGE_SIZES = ["1K", "2K", "4K"] as const;
+
+/** "2k " -> "2K"; undefined for anything a provider would not accept. */
+function normalizeImageSize(value: unknown): string | undefined {
+	const size = String(value ?? "").trim().toUpperCase();
+	return (IMAGE_SIZES as readonly string[]).includes(size) ? size : undefined;
+}
+
+/** Explicit tool argument > per-model default from Settings -> Images > none. */
+export function resolveImageSize(config: RouterConfig, model: string, requested?: unknown): string | undefined {
+	return normalizeImageSize(requested) ?? normalizeImageSize(config.imageSizes?.[model]);
 }
 
 /** Appended to edit_image prompts unless config overrides it (empty string disables). */
@@ -285,6 +300,7 @@ function loadRouterConfig(): RouterConfig {
 					apiKey: String(data.apiKey || apiKey || ""),
 					...(data.imageModel ? { imageModel: String(data.imageModel) } : {}),
 					...(data.imageExtraPrompt !== undefined ? { imageExtraPrompt: String(data.imageExtraPrompt) } : {}),
+					...(data.imageSizes && typeof data.imageSizes === "object" ? { imageSizes: data.imageSizes as Record<string, string> } : {}),
 				};
 			}
 		} catch (err) {
@@ -354,12 +370,13 @@ function parseChatImages(message: any): OutputPart[] {
 
 /** POST /v1/chat/completions with modalities (OpenRouter-style image output).
  *  `content` is either a plain string (generation) or multimodal parts (edit). */
-async function generateViaChat(
+export async function generateViaChat(
 	config: RouterConfig,
 	model: string,
 	prompt: string | OutputPart[],
 	signal?: AbortSignal,
 	extraHeaders?: Record<string, string>,
+	size?: string,
 ): Promise<OutputPart[]> {
 	const content = typeof prompt === "string" ? prompt : prompt.map((p) =>
 		p.type === "image"
@@ -376,6 +393,9 @@ async function generateViaChat(
 			messages: [{ role: "user", content }],
 			stream: false,
 			modalities: ["image", "text"],
+			// Nested (OpenRouter) field — a flat image_size is silently ignored
+			// by the providers; 9router passes this through untouched.
+			...(size ? { image_config: { image_size: size } } : {}),
 		}),
 		signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 	});
@@ -398,13 +418,14 @@ async function generateViaImagesApi(
 	prompt: string,
 	signal?: AbortSignal,
 	extraHeaders?: Record<string, string>,
+	size?: string,
 ): Promise<OutputPart[]> {
 	const headers: Record<string, string> = { "Content-Type": "application/json", ...extraHeaders };
 	if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
 	const res = await fetch(`${config.baseUrl}/v1/images/generations`, {
 		method: "POST",
 		headers,
-		body: JSON.stringify({ model, prompt, n: 1, response_format: "b64_json" }),
+		body: JSON.stringify({ model, prompt, n: 1, response_format: "b64_json", ...(size ? { size } : {}) }),
 		signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 	});
 	const body = await res.json();
@@ -474,6 +495,13 @@ export default function (pi: ExtensionAPI) {
 			"user asks for it at a specific path.",
 		parameters: Type.Object({
 			prompt: Type.String({ description: "Detailed description of the image to generate" }),
+			size: Type.Optional(
+				Type.String({
+					description:
+						'Resolution: "1K", "2K" or "4K". Omit to use the default configured for this model ' +
+						"in Settings -> Images (otherwise the model's own default).",
+				}),
+			),
 		}),
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
 			const is9router = (ctx?.model?.provider ?? "9router") === "9router";
@@ -516,7 +544,16 @@ export default function (pi: ExtensionAPI) {
 				};
 			}
 
-			onUpdate?.({ content: [{ type: "text", text: `Generating image with ${model}…` }], details: {} });
+			// A size the provider cannot take is a caller mistake, not a reason to
+			// silently generate at the model default.
+			if (params.size !== undefined && !normalizeImageSize(params.size)) {
+				return {
+					content: [{ type: "text", text: `Error: unsupported size "${params.size}". Use 1K, 2K or 4K, or omit it.` }],
+					details: { model },
+				};
+			}
+			const size = resolveImageSize(config, model, params.size);
+			onUpdate?.({ content: [{ type: "text", text: `Generating image with ${model}${size ? ` at ${size}` : ""}…` }], details: {} });
 
 			// 9router's config baseUrl has no /v1 (its client adds it); session
 			// model baseUrls already end in /v1 (pi-ai convention).
@@ -526,11 +563,11 @@ export default function (pi: ExtensionAPI) {
 			let parts: OutputPart[];
 			try {
 				try {
-					parts = await generateViaChat(target as RouterConfig, model, params.prompt, signal, session?.headers);
+					parts = await generateViaChat(target as RouterConfig, model, params.prompt, signal, session?.headers, size);
 				} catch (chatErr: any) {
 					if (signal?.aborted) throw chatErr;
 					console.error("[pi-images] chat/modality path failed, trying images API:", chatErr?.message || chatErr);
-					parts = await generateViaImagesApi(target as RouterConfig, model, params.prompt, signal, session?.headers);
+					parts = await generateViaImagesApi(target as RouterConfig, model, params.prompt, signal, session?.headers, size);
 				}
 			} catch (err: any) {
 				console.error("[pi-images] Image generation failed:", err);
@@ -558,7 +595,7 @@ export default function (pi: ExtensionAPI) {
 
 			return {
 				content,
-				details: { model, imageCount: images.length, savedPaths },
+				details: { model, ...(size ? { size } : {}), imageCount: images.length, savedPaths },
 			};
 		},
 	});
