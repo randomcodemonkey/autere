@@ -660,9 +660,12 @@ enabled, the socket is forwarded with its host GID. The container is forced
 sudo escalation); image defaults to `randomcodemonkey.org/slopbox:latest`
 (off via `PI_SANDBOX_IMAGE=off`, used by the e2e backend). `$HOME` is a
 persistent per-user volume (`autere-home-<user>`, created lazily and owned by
-the sandbox UID) so `~/.cache` etc. survive spawns. Host networking keeps the
-model router reachable on localhost. Backend wiring:
-`rpc-client.buildSandboxCommand` + user-session spawn options.
+the sandbox UID) so `~/.cache` etc. survive spawns. Sandbox containers are
+named after the session label (`autere-<slug>`, plus a session-file suffix
+on respawns so equal labels never collide) and carry a `parent=<backend
+container>` label. Host networking keeps the model router reachable on
+localhost. Backend wiring: `rpc-client.buildSandboxCommand` +
+user-session spawn options.
 
 ## Testing
 

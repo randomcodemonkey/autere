@@ -993,11 +993,17 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       // Spawn failures (sandbox planning, wedged provider) surface as a
       // session-level error response — the UI stays usable, only session
       // creation fails.
+      // Explicit name from the New Session dialog (frontend-generated with the
+      // browser locale/timezone). Passed to the spawn so pi starts with it —
+      // the label is also what names the sandbox container.
+      const requestedName = typeof body?.sessionName === 'string' ? body.sessionName.trim() : '';
+
       let fresh;
       try {
         fresh = await pm.getOrCreate(c.user, null, {
           ...(workdirs ? { cwd: workdirs[0], workdirs } : {}),
           mountDockerSocket,
+          ...(requestedName ? { sessionName: requestedName } : {}),
         });
       } catch (err: any) {
         log.http.error('New session spawn failed:', err);
@@ -1034,10 +1040,10 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         if (locale) setUserSetting(c.user, 'locale', locale);
         if (timeZone) setUserSetting(c.user, 'timeZone', timeZone);
       } catch {}
-      if (typeof body?.sessionName === 'string' && body.sessionName.trim()) {
+      if (requestedName) {
         try {
-          await fresh.rpc.setSessionName(body.sessionName.trim());
-          state.sessionName = body.sessionName.trim();
+          await fresh.rpc.setSessionName(requestedName);
+          state.sessionName = requestedName;
         } catch (err) {
           log.http.error('Failed to name new session:', err);
         }
@@ -1548,6 +1554,9 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
           : info?.sessionFile;
         if (!sessionFile) { sendTargetMissing(c); return; }
         appendSessionInfo(sessionFile, trimmed || null); // empty = cleared title
+        // Persist the label for respawns: a file-less session is recreated by
+        // pi (new id, no name) and the sandbox container is named after it.
+        pm.persistSpawnOpts(c.user, sessionFile, { sessionName: trimmed || undefined });
         if (liveFile === sessionFile && t?.state.sessionState) {
           t.state.sessionState.sessionName = trimmed || null;
           t.broadcast({ type: 'status', data: { ...t.state.sessionState } });

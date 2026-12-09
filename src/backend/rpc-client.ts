@@ -38,6 +38,19 @@ export interface RpcImage {
 }
 
 /**
+ * Docker container name for a sandboxed session: `autere-<label>`, plus a
+ * short session-file suffix so concurrent sessions with the same label never
+ * collide. Labels are free text ("[ui] - 8.12.2026 14:51") — docker allows
+ * [a-zA-Z0-9_.-] only.
+ */
+export function sandboxContainerName(name: string | undefined, sessionFile: string | null | undefined): string | undefined {
+  const slug = (name ?? '').toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+  if (!slug) return undefined;
+  const id = /([0-9a-f]{8})\.jsonl$/.exec(sessionFile ?? '')?.[1];
+  return id ? `autere-${slug}-${id}` : `autere-${slug}`;
+}
+
+/**
  * Name of the container this backend runs in — the `parent` label stamped on
  * every sandbox it spawns. Outside docker that is just 'autere'; inside, the
  * container's own docker name (hostname is the short id by default, so ask
@@ -95,6 +108,12 @@ export interface RpcClientOptions {
   /** Extra env vars -e'd into the sandbox (compose-contract XDG/GIT_* set,
    *  see pi-env.sandboxSharedEnv). */
   sandboxEnv?: Record<string, string>;
+  /** Session label — becomes the sandbox container name (`autere-<slug>`).
+   *  undefined = docker's generated name. */
+  sessionName?: string;
+  /** Session file, used to suffix the container name so two sessions that
+   *  share a label never collide. */
+  sessionFile?: string | null;
 }
 
 export type RpcEventListener = (event: JsonAgentSessionEvent) => void;
@@ -205,6 +224,7 @@ export class MonitorRpcClient {
       : m.subpath !== undefined && m.subpath !== ''
       ? ['--mount', `type=volume,src=${m.volume},dst=${m.dst},volume-subpath=${m.subpath}`]
       : ['-v', `${m.volume}:${m.dst}`]).flat();
+    const containerName = sandboxContainerName(this.options.sessionName, this.options.sessionFile);
     const cwd = this.options.sandboxWorkingDir || process.env.HOME || '/home/autere';
     // Escape-proofing: the sandbox NEVER runs as root (root in-container +
     // mounted docker.sock = host root via `docker run -v /:/host`). Force the
@@ -226,6 +246,7 @@ export class MonitorRpcClient {
       'docker', 'run',
       '-w', cwd,
       '--rm', '-i', '--init', '--network', 'host',
+      ...(containerName ? ['--name', containerName] : []),
       '--label', `parent=${ownContainerName()}`,
       ...(process.env.AUTERE_E2E_RUN_ID ? ['--label', `autere.e2e.run=${process.env.AUTERE_E2E_RUN_ID}`] : []),
       '--user', `${uid}:${gid}`,

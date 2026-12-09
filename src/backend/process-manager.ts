@@ -27,6 +27,10 @@ interface SpawnOpts {
   /** Model picked in autere ("provider/id") — reapplied on respawn so a
    *  restart never silently switches the session's model. */
   model?: string;
+  /** Session label, persisted so a respawn of a still file-less session keeps
+   *  its name (pi picks a fresh session id and would otherwise be nameless)
+   *  and so the sandbox container can be named after it. */
+  sessionName?: string;
 }
 const SPAWN_OPTS_FILE = 'spawn-opts.json';
 
@@ -122,7 +126,7 @@ export class ProcessManager {
    * sessionFile=null spawns a fresh session (pi picks id/file; the entry is
    * filed under the resolved file once start() completes).
    */
-  async getOrCreate(user: string, sessionFile: string | null, opts: { cwd?: string; workdirs?: string[]; mountDockerSocket?: boolean } = {}): Promise<UserSession> {
+  async getOrCreate(user: string, sessionFile: string | null, opts: { cwd?: string; workdirs?: string[]; mountDockerSocket?: boolean; sessionName?: string } = {}): Promise<UserSession> {
     if (sessionFile) {
       const existing = this.sessions.get(user)?.get(sessionFile);
       if (existing && existing.isRunning) {
@@ -152,6 +156,7 @@ export class ProcessManager {
         cwd: opts.cwd ?? saved?.cwd,
         workdirs: opts.workdirs ?? saved?.workdirs,
         mountDockerSocket: opts.mountDockerSocket ?? saved?.mountDockerSocket,
+        sessionName: opts.sessionName ?? saved?.sessionName,
       }, this.defaultIdleTimeoutMs, {
         onModelChanged: (file, model) => saveSpawnOpts(user, file, { model: `${model.provider}/${model.id}` }),
       });
@@ -241,6 +246,7 @@ export class ProcessManager {
         // Remember creation-time spawn opts (New Session modal) so restarts
         // keep the same workdir. Only persisted when the caller supplied them.
         if (opts.cwd || opts.workdirs) saveSpawnOpts(user, resolvedFile, { cwd: opts.cwd, workdirs: opts.workdirs });
+        if (opts.sessionName) saveSpawnOpts(user, resolvedFile, { sessionName: opts.sessionName });
         const dupe = map.get(resolvedFile);
         if (dupe && dupe !== session) {
           if (dupe.isRunning) {
@@ -420,10 +426,14 @@ export class ProcessManager {
    */
   async setWorkdirs(user: string, sessionFile: string, workdirs: string[]): Promise<UserSession> {
     const saved = spawnOpts(user, sessionFile);
+    // A file-less session is recreated from scratch by the respawn below; keep
+    // its label (live state is fresher than the persisted spawn opts).
+    const sessionName = this.sessions.get(user)?.get(sessionFile)?.state.sessionState.sessionName || saved.sessionName;
     saveSpawnOpts(user, sessionFile, {
       cwd: workdirs[0] ?? saved.cwd,
       workdirs,
       mountDockerSocket: saved.mountDockerSocket,
+      ...(sessionName ? { sessionName } : {}),
     });
     await this.terminate(user, sessionFile);
     return this.getOrCreate(user, sessionFile);

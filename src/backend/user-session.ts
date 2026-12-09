@@ -241,7 +241,7 @@ export class UserSession {
     this.broadcast({ type: 'stats', data: { ...this.state.sessionStats } });
   }
 
-  constructor(user: string, sessionFile: string | null, rpcOptions: { provider?: string; model?: string; args?: string[]; cwd?: string; workdirs?: string[]; mountDockerSocket?: boolean }, idleTimeoutMs: number = 30 * 60 * 1000, opts: UserSessionOptions = {}) {
+  constructor(user: string, sessionFile: string | null, rpcOptions: { provider?: string; model?: string; args?: string[]; cwd?: string; workdirs?: string[]; mountDockerSocket?: boolean; sessionName?: string }, idleTimeoutMs: number = 30 * 60 * 1000, opts: UserSessionOptions = {}) {
     this.user = user;
     this.sessionFile = sessionFile;
     this.autoNameSession = opts.autoName !== false;
@@ -268,11 +268,19 @@ export class UserSession {
       this.resumedExistingSession = true;
       this.resumedSessionFile = sessionFile;
     }
+    // A file-less session (no message yet) is recreated as a BRAND-NEW pi
+    // session on every respawn (workdirs change, idle restart), which drops
+    // its label — re-apply the name we know. An existing session file stays
+    // authoritative (its session_info may have been renamed/cleared).
+    if (rpcOptions.sessionName && !(sessionFile && existsSync(sessionFile)) && !args.includes('--name') && !args.includes('-n')) {
+      args.push('--name', rpcOptions.sessionName);
+    }
     // Default: sandbox every session (autere sandbox image). Override via the
     // piSandboxImage setting, AUTERE_SANDBOX_IMAGE env (off/none/disabled
     // runs pi on the host).
     this.rpc = new MonitorRpcClient({
       ...rpcOptions, args, agentDir: piEnvDir,
+      sessionFile,
       editIgnorePaths: getEditIgnorePaths(user),
       sendImagesToChatModel: getSendImagesToChatModel(user),
       imagePreviewQuality: getImagePreviewQuality(user),
