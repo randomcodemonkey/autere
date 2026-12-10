@@ -131,6 +131,8 @@ export function AppPage({
   const navigate = useNavigate();
   // When set, opening the Sessions view shows the new-session form tab ('/new')
   const [newFormRequested, setNewFormRequested] = useState(false);
+  // Name + initial prompt for that form (e.g. "create session from issue")
+  const [newSessionDraft, setNewSessionDraft] = useState<{ name: string; prompt: string } | null>(null);
 
   // View switching (chat / status / settings). On desktop the status card is
   // always visible on the left and the selection swaps the right pane; on
@@ -375,7 +377,7 @@ export function AppPage({
     setSessionState((s) => ({ ...s, persona }));
   }, [setSessionState]);
 
-  const handleNewSession = useCallback((personaId?: string | null, sessionName?: string, workdirs?: string[], mountDockerSocket?: boolean, clearSessionId?: string, peers?: string[], model?: { provider: string; modelId: string }) => {
+  const handleNewSession = useCallback((personaId?: string | null, sessionName?: string, workdirs?: string[], mountDockerSocket?: boolean, clearSessionId?: string, peers?: string[], model?: { provider: string; modelId: string }, initialPrompt?: string) => {
     // Relative (or ~) workdir paths are allowed: the backend resolves them
     // against the autere backend container's $HOME before spawning.
     setCreatingSession(true);
@@ -414,6 +416,14 @@ export function AppPage({
           else if (newId) setSessionState((prev: any) => ({ ...prev, sessionId: newId }));
           resetSessionUI();
           navigate(data.navigateUrl, { replace: true });
+          // The form's initial prompt becomes the new session's first message.
+          if (initialPrompt && newId) {
+            void apiJSON(API.session.messages, {
+              method: 'POST',
+              headers: JSON_HEADERS,
+              body: JSON.stringify({ message: initialPrompt, type: 'prompt', sessionId: newId }),
+            }).catch((err: any) => setSessionError(`Session created, but the initial prompt failed: ${err?.message || err}`));
+          }
           // "Clear" flow: the old session is deleted once the client is bound
           // to the new one (the backend refuses deleting the viewed session).
           if (clearSessionId && newId !== clearSessionId) {
@@ -429,6 +439,14 @@ export function AppPage({
         setSessionError(err?.message || 'Failed to create session');
       });
   }, [navigate, resetSessionUI, setCreatingSession, setSessionError, setSessionState]);
+
+  // Issue -> session: prefill the new-session form with the issue id and its
+  // content as the initial prompt.
+  const handleCreateSessionFromIssue = useCallback((issue: Issue) => {
+    setNewSessionDraft({ name: issue.id, prompt: issue.content });
+    setNewFormRequested(true);
+    handleSetView('sessions');
+  }, [handleSetView]);
 
   const handleSwitchSession = useCallback((sessionId: string) => {
     setSessionError(null);
@@ -538,7 +556,8 @@ export function AppPage({
             <ErrorBoundary key="v-sessions" name="Sessions">
             <SessionView
               initialView={newFormRequested ? 'new' : undefined}
-              onConsumedInitial={() => setNewFormRequested(false)}
+              onConsumedInitial={() => { setNewFormRequested(false); setNewSessionDraft(null); }}
+              newSessionDraft={newSessionDraft}
               statusType={statusType}
               sessionId={sessionState.sessionId}
               sessionName={sessionState.sessionName}
@@ -571,7 +590,7 @@ export function AppPage({
           )}
           {activeView === 'issues' && (
             <ErrorBoundary key="v-issues" name="Issues">
-              <IssuesPage issues={issues} loadError={issuesError} onRefresh={refreshIssues} />
+              <IssuesPage issues={issues} loadError={issuesError} onRefresh={refreshIssues} onCreateSession={handleCreateSessionFromIssue} />
             </ErrorBoundary>
           )}
           {activeView === 'tools' && (

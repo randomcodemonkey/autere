@@ -11,6 +11,8 @@ interface IssuesPageProps {
   loadError: string | null;
   /** Re-read the list after a user action */
   onRefresh: () => Promise<void>;
+  /** Open the new-session form prefilled from this issue */
+  onCreateSession?: (issue: Issue) => void;
 }
 
 /**
@@ -19,7 +21,7 @@ interface IssuesPageProps {
  * unacknowledged issues drive the header badge and disappear from it once
  * acknowledged, until the issue changes again.
  */
-export const IssuesPage: React.FC<IssuesPageProps> = ({ issues, loadError, onRefresh }) => {
+export const IssuesPage: React.FC<IssuesPageProps> = ({ issues, loadError, onRefresh, onCreateSession }) => {
   const [error, setError] = useState<string | null>(null);
 
   const acknowledge = async (id: string) => {
@@ -73,6 +75,9 @@ export const IssuesPage: React.FC<IssuesPageProps> = ({ issues, loadError, onRef
                 <span className="stream-text md-rendered" dangerouslySetInnerHTML={{ __html: renderMd(issue.content) }} />
               </TD>
               <TD label="Actions" className="data-table-actions">
+                {onCreateSession && (
+                  <button className="btn btn-primary issue-create-session" type="button" onClick={() => onCreateSession(issue)}>Create session</button>
+                )}
                 {!issue.acknowledged && (
                   <button className="btn btn" type="button" onClick={() => acknowledge(issue.id)}>Acknowledge</button>
                 )}

@@ -426,4 +426,40 @@ describe('SessionModal', () => {
     cy.wait('@cloneFail');
     cy.get('.modal:visible').should('contain', 'Session has no history to clone yet');
   });
+
+  it('draft (create from issue): opens the form with name + initial prompt prefilled', () => {
+    // AppPage clears the draft once consumed — the open form must survive it
+    const Harness = () => {
+      const [draft, setDraft] = React.useState<{ name: string; prompt: string } | null>({ name: 'backup-job', prompt: 'Disk **full**' });
+      return (
+        <SessionView
+          statusType="connected"
+          sessionId="aaaa1111-0000"
+          sessionName="First"
+          compacting={false}
+          isStreaming={false}
+          onNewSession={cy.stub().as('onNewSession')}
+          onSwitchSession={cy.stub()}
+          newSessionDraft={draft}
+          onConsumedInitial={() => setDraft(null)}
+        />
+      );
+    };
+    cy.mount(<Harness />);
+    cy.get('.modal:visible .modal-header h3').should('contain', 'New session');
+    cy.get('#session-new-name').should('have.value', 'backup-job');
+    cy.get('#session-new-prompt').should('have.value', 'Disk **full**');
+    cy.get('#session-new-prompt').clear().type('Custom prompt');
+    cy.get('.session-create-btn').click();
+    cy.get('@onNewSession').its('lastCall.args.7').should('equal', 'Custom prompt');
+  });
+
+  it('a plain New Session form has no initial prompt field', () => {
+    mountModal();
+    cy.wait('@sessions');
+    cy.get('.btn-primary').contains('New Session').click();
+    cy.get('#session-new-prompt').should('not.exist');
+    cy.get('.session-create-btn').click();
+    cy.get('@onNewSession').its('lastCall.args.7').should('be.undefined');
+  });
 });

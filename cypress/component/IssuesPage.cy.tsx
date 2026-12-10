@@ -73,8 +73,17 @@ describe('IssuesPage', () => {
     });
   });
 
-  it('deletes an issue after confirmation', () => {
-    const onRefresh = mount();
+  it('offers "create session" only when a handler is given and passes the issue', () => {
+    cy.mount(<IssuesPage issues={[ISSUE({ id: 'backup-job' })]} loadError={null} onRefresh={cy.stub().resolves()} />);
+    cy.get('.issue-create-session').should('not.exist');
+
+    const onCreateSession = cy.stub().as('onCreateSession');
+    cy.mount(<IssuesPage issues={[ISSUE({ id: 'backup-job' })]} loadError={null} onRefresh={cy.stub().resolves()} onCreateSession={onCreateSession} />);
+    cy.get('.issue-create-session').click();
+    cy.get('@onCreateSession').should('have.been.calledWithMatch', { id: 'backup-job', severity: 'error' });
+  });
+
+  it('deletes an issue after confirmation', () => {    const onRefresh = mount();
     cy.stub(window, 'confirm').returns(true);
     cy.get('button').contains('Delete').click();
     cy.then(() => {

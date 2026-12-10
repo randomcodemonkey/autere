@@ -80,8 +80,8 @@ interface SessionViewProps {
   isStreaming: boolean;
   /** Admin-only: show the sandbox workdir field in the new-session form */
   canSetWorkdir?: boolean;
-  /** Creates the session: chosen persona id (null = none) + form name + sandbox workdirs + docker.sock opt-in + optional initial model. clearSessionId deletes that session after the new one is bound ("clear" flow) */
-  onNewSession: (personaId: string | null, sessionName: string, workdirs?: string[], mountDockerSocket?: boolean, clearSessionId?: string, peers?: string[], model?: { provider: string; modelId: string }) => void;
+  /** Creates the session: chosen persona id (null = none) + form name + sandbox workdirs + docker.sock opt-in + optional initial model; initialPrompt is sent to it as the first user message. clearSessionId deletes that session after the new one is bound ("clear" flow) */
+  onNewSession: (personaId: string | null, sessionName: string, workdirs?: string[], mountDockerSocket?: boolean, clearSessionId?: string, peers?: string[], model?: { provider: string; modelId: string }, initialPrompt?: string) => void;
   onSwitchSession: (sessionId: string) => void;
   pinnedSessionFiles?: string[];
   onTogglePinnedSession?: (session: SessionSearchResult) => void;
@@ -91,6 +91,8 @@ interface SessionViewProps {
   initialView?: 'new';
   /** Fired once the initialView has been consumed */
   onConsumedInitial?: () => void;
+  /** Prefills the new-session form (e.g. created from an issue) and opens it */
+  newSessionDraft?: { name: string; prompt: string } | null;
   /** Scoped model catalog (AUTERE_PROVIDER-filtered) for the provider/model pickers */
   models?: AvailableModel[];
 }
@@ -127,6 +129,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
   pinnedSessionFiles = [], onTogglePinnedSession,
   switching = false,
   initialView, onConsumedInitial,
+  newSessionDraft = null,
   models = [],
 }) => {
   const [query, setQuery] = useState('');
@@ -141,15 +144,24 @@ export const SessionView: React.FC<SessionViewProps> = ({
   // 'list' = sessions listing; 'new' = the new-session form
   const [view, setView] = useState<'list' | 'new'>(initialView === 'new' ? 'new' : 'list');
 
-  // '/new' request arriving while already mounted (no remount happens)
+  // '/new' request or an external draft arriving while already mounted (no
+  // remount happens)
   useEffect(() => {
-    if (initialView === 'new') {
+    if (newSessionDraft) {
+      setNewNameInput(newSessionDraft.name);
+      setNewPromptInput(newSessionDraft.prompt);
+      setShowPromptInput(true);
+      setView('new');
+      onConsumedInitial?.();
+    } else if (initialView === 'new') {
       setView('new');
       onConsumedInitial?.();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialView]);
-  const [newNameInput, setNewNameInput] = useState('');
+  }, [initialView, newSessionDraft]);
+  const [newNameInput, setNewNameInput] = useState(newSessionDraft?.name ?? '');
+  const [newPromptInput, setNewPromptInput] = useState(newSessionDraft?.prompt ?? '');
+  const [showPromptInput, setShowPromptInput] = useState(!!newSessionDraft);
   const [newProvider, setNewProvider] = useState('');
   const [newModelId, setNewModelId] = useState('');
   const [newWorkdirs, setNewWorkdirs] = useState<string[]>([]);
@@ -263,6 +275,8 @@ export const SessionView: React.FC<SessionViewProps> = ({
 
   const openNewSessionForm = useCallback(() => {
     setNewNameInput(uiSessionName());
+    setNewPromptInput('');
+    setShowPromptInput(false);
     setView('new');
   }, []);
 
@@ -289,8 +303,8 @@ export const SessionView: React.FC<SessionViewProps> = ({
 
   const createNewSession = useCallback(() => {
     const model = selectedProvider && selectedModelId ? { provider: selectedProvider, modelId: selectedModelId } : undefined;
-    onNewSession(personaId || null, newNameInput.trim(), canSetWorkdir ? newWorkdirs : undefined, canSetWorkdir ? newMountDockerSocket : false, undefined, newPeers, model);
-  }, [onNewSession, personaId, newNameInput, newWorkdirs, canSetWorkdir, newMountDockerSocket, newPeers, selectedProvider, selectedModelId]);
+    onNewSession(personaId || null, newNameInput.trim(), canSetWorkdir ? newWorkdirs : undefined, canSetWorkdir ? newMountDockerSocket : false, undefined, newPeers, model, showPromptInput ? (newPromptInput.trim() || undefined) : undefined);
+  }, [onNewSession, personaId, newNameInput, newWorkdirs, canSetWorkdir, newMountDockerSocket, newPeers, selectedProvider, selectedModelId, showPromptInput, newPromptInput]);
 
   const visibleSessions = activeOnly ? results.filter((s) => s.active || s.streaming) : results;
 
@@ -313,6 +327,19 @@ export const SessionView: React.FC<SessionViewProps> = ({
           onChange={(e) => setNewNameInput(e.target.value)}
           maxLength={128}
         />
+        {showPromptInput && (
+          <div className="field">
+            <label className="field-label" htmlFor="session-new-prompt">Initial prompt</label>
+            <div className="field-hint">Sent to the new session as its first user message.</div>
+            <textarea
+              id="session-new-prompt"
+              className="input"
+              rows={6}
+              value={newPromptInput}
+              onChange={(e) => setNewPromptInput(e.target.value)}
+            />
+          </div>
+        )}
         <div className="session-persona-row">
           <label className="field-label" htmlFor="session-persona-select">Persona for new session</label>
           <select
