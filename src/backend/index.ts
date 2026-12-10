@@ -10,6 +10,7 @@ import { resolveAuth } from './auth.js';
 import { createMonitorServer } from './routes.js';
 import { Scheduler } from './scheduler.js';
 import { log } from './logger.js';
+import { resumeInterruptedSessions } from './graceful-shutdown.js';
 import { spawn, ChildProcess } from 'node:child_process';
 import { openSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
@@ -180,6 +181,13 @@ async function main() {
 
   // Start the HTTP server
   createMonitorServer(config.port, pm, scheduler);
+
+  // Continue the sessions a previous process recorded as mid-turn when it was
+  // shut down. Delayed so the provider/router is up before agents respawn.
+  // --new-session means "never resume sessions", which this is.
+  if (!config.newSession) {
+    setTimeout(() => { void resumeInterruptedSessions(pm); }, 10_000).unref();
+  }
 
   // A stray rejection in an async handler must never take the server down
   process.on('unhandledRejection', (reason) => {

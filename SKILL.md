@@ -285,6 +285,19 @@ src/backend/
                         # (GitHub "Unicorn!" 503 through Copilot) becomes one
                         # readable line; used for chat notices, task run errors,
                         # persona + AG-UI errors (check: error-text.check.ts)
+  graceful-shutdown.ts  # SIGTERM: snapshot the sessions that are mid-turn
+                        # (isStreaming || compacting) into
+                        # ~/.autere/shutdown-state.json BEFORE anything waits,
+                        # steer them a "harness is shutting down" notice
+                        # (best-effort: a steer lives in pi's memory and is
+                        # killed moments later), then terminate. Boot consumes
+                        # the record 10 s after listen and prompts each session
+                        # "continue where the interrupted turn left off" (skipped
+                        # with --new-session, or when the user/session file is
+                        # gone; retried at most 3 boots). Scheduler runs are
+                        # excluded: stop() releases their sessions first, and
+                        # their run records are already marked interrupted.
+                        # (check: graceful-shutdown.check.ts)
   shared/format.ts      # Formatting shared with frontend
   image-models.ts       # Image-capable model discovery (9router)
 src/frontend/

@@ -73,6 +73,7 @@ export const log = {
   scheduler: new Logger('scheduler'),
   sessions: new Logger('sessions'),
   settings: new Logger('settings'),
+  shutdown: new Logger('shutdown'),
   skills: new Logger('skills'),
   utils: new Logger('utils'),
   server: new Logger('server'),

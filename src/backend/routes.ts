@@ -102,6 +102,7 @@ import {
 } from './scheduler.js';
 import { randomUUID, createHash } from 'crypto';
 import { vapidPublicKey, saveSubscription, deleteSubscription, validateSubscription, sendNotification } from './notifications.js';
+import { beginShutdown, recordInterruptedSessions, notifyShutdown } from './graceful-shutdown.js';
 import { validateNotificationContent } from '../shared/notifications.js';
 import { listIssues, upsertIssue, acknowledgeIssue, deleteIssue, validateIssueInput, type IssueSeverity } from './issues.js';
 import { listTools, getTool, saveTool, deleteTool, validateToolInput, validateToolArgs, runScriptedTool, ToolRunError } from './scripted-tools.js';
@@ -3340,7 +3341,7 @@ ${text.trim()}`).catch((err) => settle(err as Error));
     }
   };
   sweepOldSessions();
-  setInterval(sweepOldSessions, 60 * 60 * 1000);
+  const sweepInterval = setInterval(sweepOldSessions, 60 * 60 * 1000);
 
   // ── Heartbeat ──
   const heartbeatInterval = setInterval(() => {
@@ -3363,23 +3364,36 @@ ${text.trim()}`).catch((err) => settle(err as Error));
     log.http.info(`Dashboard running at http://localhost:${PORT}`);
   });
 
-  process.on('SIGTERM', () => { void shutdown(server, pm, sessionRefreshInterval, heartbeatInterval, scheduler); });
-  process.on('SIGINT', () => { void shutdown(server, pm, sessionRefreshInterval, heartbeatInterval, scheduler); });
+  process.on('SIGTERM', () => { void shutdown(server, pm, [sessionRefreshInterval, heartbeatInterval, sweepInterval], scheduler); });
+  process.on('SIGINT', () => { void shutdown(server, pm, [sessionRefreshInterval, heartbeatInterval, sweepInterval], scheduler); });
 
   return server;
 }
 
 let shuttingDown = false;
-async function shutdown(server: ReturnType<typeof createServer> | null, pm: ProcessManager, sessionRefreshInterval: ReturnType<typeof setInterval> | null, heartbeatInterval: ReturnType<typeof setInterval> | null, scheduler?: Scheduler) {
+async function shutdown(server: ReturnType<typeof createServer> | null, pm: ProcessManager, intervals: (ReturnType<typeof setInterval> | null)[], scheduler?: Scheduler) {
   if (shuttingDown) return;
   shuttingDown = true;
-  if (sessionRefreshInterval) clearInterval(sessionRefreshInterval);
-  if (heartbeatInterval) clearInterval(heartbeatInterval);
+  // Set before anything else: an in-flight boot resume must stop spawning.
+  beginShutdown();
+  // Every interval must be cleared or the process lingers after shutdown
+  // (a huge retention sweep kept the event loop alive until SIGKILL).
+  for (const t of intervals) if (t) clearInterval(t);
+  // Stop scheduled runs first: an active run's session is released from the
+  // process manager by its abort, so it is never recorded as user work.
   if (scheduler) scheduler.stop();
   if (server) {
     server.close();
     // Drop keep-alive/SSE sockets so the process can exit once pi is stopped.
     server.closeAllConnections?.();
+  }
+  // Record + notify mid-turn sessions while their pi processes are still
+  // alive; the record is written before the wait, so a SIGKILL still resumes.
+  try {
+    const interrupted = recordInterruptedSessions(pm);
+    if (interrupted.length > 0) await notifyShutdown(interrupted, pm);
+  } catch (err) {
+    log.server.error('Graceful shutdown notification failed:', err);
   }
   // Wait for pi's orderly shutdown (token refreshes included) before exiting.
   try { await pm.terminateAll(); } catch { /* best effort */ }
