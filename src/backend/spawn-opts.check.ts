@@ -14,6 +14,9 @@ mkdirSync(join(root, 'pi-envs', 'alice'), { recursive: true });
 const { ProcessManager, spawnOpts } = await import('./process-manager.js');
 const { sandboxContainerName } = await import('./rpc-client.js');
 const { createSessionStub } = await import('./sessions.js');
+// The stub hardcodes pi's session file format version (the runtime pi is a
+// global CLI; importing the devDependency in backend code breaks the image).
+const { CURRENT_SESSION_VERSION } = await import('@earendil-works/pi-coding-agent');
 
 const pm = new ProcessManager({});
 const file = '/sessions/s1.jsonl';
@@ -52,6 +55,7 @@ const stubLines = readFileSync(stubFile, 'utf-8').trim().split('\n').map((l) => 
 assert.strictEqual(stubLines[0].type, 'session');
 assert.strictEqual(stubLines[0].id, '01a25623-2b76-7762-8aab-b101d67a8c4a');
 assert.strictEqual(stubLines[0].cwd, '/home/autere/work/x');
+assert.strictEqual(stubLines[0].version, CURRENT_SESSION_VERSION, 'bump SESSION_FILE_VERSION in sessions.ts');
 assert.strictEqual(stubLines[1].type, 'session_info');
 assert.strictEqual(stubLines[1].name, 'Named');
 assert.ok(createSessionStub(stubFile, 'Second'), 'existing file is not an error');

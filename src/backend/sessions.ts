@@ -1,6 +1,5 @@
 import { readFileSync, readdirSync, existsSync, openSync, readSync, closeSync, fstatSync, statSync, appendFileSync, mkdirSync, writeFileSync } from 'fs';
 import { join, basename, dirname } from 'path';
-import { CURRENT_SESSION_VERSION } from '@earendil-works/pi-coding-agent';
 import { SessionInfo } from './types.js';
 import { getPiEnvDir, sandboxWorkPathToHost } from './pi-env.js';
 import { log } from './logger.js';
@@ -215,6 +214,12 @@ function readSessionInfoFull(fullPath: string): SessionInfo | null {
 
 // ── Session listing ──
 
+/** pi's session file format version. Hardcoded: the pi package is only a
+ *  devDependency (the runtime one is the global CLI), so importing it here
+ *  breaks the built backend. pi migrates OLDER versions on open, so a pi bump
+ *  stays correct — spawn-opts.check.ts fails when the two drift apart. */
+const SESSION_FILE_VERSION = 3;
+
 /**
  * Create the first lines of a session file pi has reserved but never written
  * (a session with no message yet). Opening a missing `--session` path makes
@@ -227,7 +232,7 @@ export function createSessionStub(sessionPath: string, name: string | null, cwd?
   const id = /_([A-Za-z0-9][\w.-]*)\.jsonl$/.exec(basename(sessionPath))?.[1];
   if (!id) return false;
   const now = new Date().toISOString();
-  const header: Record<string, unknown> = { type: 'session', version: CURRENT_SESSION_VERSION, id, timestamp: now };
+  const header: Record<string, unknown> = { type: 'session', version: SESSION_FILE_VERSION, id, timestamp: now };
   // The cwd pi would record: its process cwd (sandbox work path when
   // sandboxed), so the session list can translate and show it.
   if (cwd) header.cwd = cwd;
