@@ -162,6 +162,13 @@ export function useSessionStream(opts: {
   const targetSessionRef = useRef<string | null>(null);
   targetSessionRef.current = viewedSessionRef.current;
 
+  // Same view, different id: a respawned session can come back with a fresh
+  // pi session id (autere pins the id of a message-less session, but pi may
+  // still rewrite a header) while the URL keeps the old one — then every
+  // session-scoped event is filtered out by id. Compare by FILE to see drift.
+  const sessionFileRef = useRef<string | null>(null);
+  sessionFileRef.current = sessionState.sessionFile;
+
   const handleSSEMessage = useCallback((msg: SSEMessage) => {
     switch (msg.type) {
       case 'status': {
@@ -173,6 +180,13 @@ export function useSessionStream(opts: {
         // sessionState.sessionId and trigger a redundant switch-by-id that
         // aborts an in-flight prompt.
         if (!inViewedSession(viewed, incoming?.sessionId)) {
+          // The same session came back under a fresh pi session id (a
+          // respawn of a message-less session before the id was pinned, or a
+          // pi header rewrite). Same session FILE = same view — adopt the new
+          // id by navigating to it; otherwise the whole live stream stays
+          // dropped and the UI looks dead until a reload.
+          if (!incoming?.sessionId || !incoming?.sessionFile || incoming.sessionFile !== sessionFileRef.current) break;
+          navigate(`/session/${incoming.sessionId}`, { replace: true });
           break;
         }
         lastLiveStatusAtRef.current = Date.now();

@@ -171,7 +171,8 @@ src/backend/
                         # AUTERE_OIDC_AUDIENCE, AUTERE_OIDC_USER_CLAIM. Self-check:
                         # npx tsx src/backend/oidc.check.ts
   state.ts              # Global mutable state (extensions, sessions)
-  sessions.ts           # Session file listing
+  sessions.ts           # Session file listing (+ createSessionStub: pins the id
+                        # of a respawned session that pi never wrote to disk)
   session-retention.ts  # Auto-delete: sessions idle past the user's window
                         # (Settings -> Sessions, default off) have their files
                         # moved to the env's deleted-sessions dir by an hourly

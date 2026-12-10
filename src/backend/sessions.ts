@@ -1,5 +1,6 @@
-import { readFileSync, readdirSync, existsSync, openSync, readSync, closeSync, fstatSync, statSync, appendFileSync } from 'fs';
-import { join } from 'path';
+import { readFileSync, readdirSync, existsSync, openSync, readSync, closeSync, fstatSync, statSync, appendFileSync, mkdirSync, writeFileSync } from 'fs';
+import { join, basename, dirname } from 'path';
+import { CURRENT_SESSION_VERSION } from '@earendil-works/pi-coding-agent';
 import { SessionInfo } from './types.js';
 import { getPiEnvDir, sandboxWorkPathToHost } from './pi-env.js';
 import { log } from './logger.js';
@@ -213,6 +214,42 @@ function readSessionInfoFull(fullPath: string): SessionInfo | null {
 }
 
 // ── Session listing ──
+
+/**
+ * Create the first lines of a session file pi has reserved but never written
+ * (a session with no message yet). Opening a missing `--session` path makes
+ * pi invent a FRESH session id, which strands every client/URL that knows the
+ * old one — writing the header pins the id from the file name (pi keeps the
+ * original id there) and lets pi restore the label. Returns false when no id
+ * can be derived, so the caller can fall back to --name.
+ */
+export function createSessionStub(sessionPath: string, name: string | null, cwd?: string): boolean {
+  const id = /_([A-Za-z0-9][\w.-]*)\.jsonl$/.exec(basename(sessionPath))?.[1];
+  if (!id) return false;
+  const now = new Date().toISOString();
+  const header: Record<string, unknown> = { type: 'session', version: CURRENT_SESSION_VERSION, id, timestamp: now };
+  // The cwd pi would record: its process cwd (sandbox work path when
+  // sandboxed), so the session list can translate and show it.
+  if (cwd) header.cwd = cwd;
+  const lines = [JSON.stringify(header)];
+  const label = (name ?? '').replace(/[\r\n]+/g, ' ').trim();
+  if (label) lines.push(JSON.stringify({
+    type: 'session_info',
+    id: Math.random().toString(16).slice(2, 10).padEnd(8, '0'),
+    timestamp: now,
+    name: label,
+  }));
+  try {
+    mkdirSync(dirname(sessionPath), { recursive: true });
+    // 'wx': a concurrent respawn may have written it first — keep that one.
+    writeFileSync(sessionPath, lines.join('\n') + '\n', { encoding: 'utf-8', flag: 'wx' });
+    return true;
+  } catch (err: any) {
+    if (err?.code === 'EEXIST') return true;
+    log.sessions.error(`Failed to create session stub ${sessionPath}:`, err);
+    return false;
+  }
+}
 
 /** Append a session_info entry (pi's label format — session-manager.js
  *  appendSessionInfo) WITHOUT a live pi process: rename/clear must work on

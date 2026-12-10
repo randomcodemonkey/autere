@@ -16,6 +16,7 @@ import { ensurePiEnv, ensureSandboxHomeVolume, ensureSandboxGitconfig, ensureVol
 import { getUserMountDockerSocket } from './users.js';
 import { getEditIgnorePaths, getHistoryLimit, getTurnEndNotifyMinMinutes, getImagePreviewQuality, getImageStreamFix, getSendImagesToChatModel, getShowReadImages, getUserSetting, getTokenPricing, getRatesForModel, computeTokenCost, writeReserveTokensConfig, writeSummaryPromptConfig, annotateContextUsage } from './user-settings.js';
 import { deliverToSession } from './client-hub.js';
+import { createSessionStub } from './sessions.js';
 import { getActivePersona } from './personas.js';
 import {
   isRmCommand,
@@ -259,25 +260,34 @@ export class UserSession {
     writeReserveTokensConfig(user);
     // Same for the pi-compaction-prompt config (summary prompt + overrun guard).
     writeSummaryPromptConfig(user);
+    // Default: sandbox every session (autere sandbox image). Override via the
+    // piSandboxImage setting, AUTERE_SANDBOX_IMAGE env (off/none/disabled
+    // runs pi on the host).
+    const sandbox = sandboxSpawnOptions(user, piEnvDir, rpcOptions.cwd, rpcOptions.workdirs);
     // Bind the process to its session: --session <file> when resuming, or a
     // brand-new session when sessionFile is null (auto-named in start()).
     const args = [...(rpcOptions.args || [])];
     this.resumedExistingSession = false;
+    // pi writes a session file only with the first message, and opening a
+    // missing --session path makes it invent a new id — which breaks the URL
+    // and client of a still message-less session on every respawn (settings
+    // save, workdir change, idle restart). Pin the id (and the label) by
+    // writing the header pi would have written first.
+    const spawnCwd = sandbox.sandboxImage
+      ? (sandbox.sandboxWorkingDir || process.env.HOME || '/home/autere')
+      : (rpcOptions.cwd || process.cwd());
+    const stubbed = !!sessionFile && !existsSync(sessionFile) && createSessionStub(sessionFile, rpcOptions.sessionName ?? null, spawnCwd);
     if (sessionFile && !args.includes('--session') && !args.includes('--continue') && !args.includes('-c')) {
       args.push('--session', sessionFile);
       this.resumedExistingSession = true;
       this.resumedSessionFile = sessionFile;
     }
-    // A file-less session (no message yet) is recreated as a BRAND-NEW pi
-    // session on every respawn (workdirs change, idle restart), which drops
-    // its label — re-apply the name we know. An existing session file stays
-    // authoritative (its session_info may have been renamed/cleared).
-    if (rpcOptions.sessionName && !(sessionFile && existsSync(sessionFile)) && !args.includes('--name') && !args.includes('-n')) {
+    // No stub (unparseable file name) → re-apply the label we know. An
+    // existing session file stays authoritative over spawn opts (its
+    // session_info may have been renamed/cleared).
+    if (rpcOptions.sessionName && !stubbed && !(sessionFile && existsSync(sessionFile)) && !args.includes('--name') && !args.includes('-n')) {
       args.push('--name', rpcOptions.sessionName);
     }
-    // Default: sandbox every session (autere sandbox image). Override via the
-    // piSandboxImage setting, AUTERE_SANDBOX_IMAGE env (off/none/disabled
-    // runs pi on the host).
     this.rpc = new MonitorRpcClient({
       ...rpcOptions, args, agentDir: piEnvDir,
       sessionFile,
@@ -285,7 +295,7 @@ export class UserSession {
       sendImagesToChatModel: getSendImagesToChatModel(user),
       imagePreviewQuality: getImagePreviewQuality(user),
       imageStreamFix: getImageStreamFix(user),
-      ...sandboxSpawnOptions(user, piEnvDir, rpcOptions.cwd, rpcOptions.workdirs),
+      ...sandbox,
     });
     this.state = createInitialState();
     this._idleTimeoutMs = idleTimeoutMs;

@@ -2,7 +2,7 @@
  *  workdir updates (and vice versa) and a file-less session keeps its label
  *  across a workdir respawn. Run: npx tsx src/backend/spawn-opts.check.ts */
 import assert from 'node:assert';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
@@ -13,6 +13,7 @@ mkdirSync(join(root, 'pi-envs', 'alice'), { recursive: true });
 
 const { ProcessManager, spawnOpts } = await import('./process-manager.js');
 const { sandboxContainerName } = await import('./rpc-client.js');
+const { createSessionStub } = await import('./sessions.js');
 
 const pm = new ProcessManager({});
 const file = '/sessions/s1.jsonl';
@@ -41,6 +42,21 @@ assert.strictEqual(
   'autere-refactor-auth-d67a8c4a');
 assert.strictEqual(sandboxContainerName(undefined, file), undefined, 'unnamed session keeps docker\'s generated name');
 assert.strictEqual(sandboxContainerName('   ', file), undefined);
+
+// A respawned, still message-less session keeps its pi session id: the stub
+// header pins the id from the file name (pi invents a fresh one otherwise)
+// and carries the label.
+const stubFile = join(root, 'sessions', '--work--', '2026-01-01T00-00-00-000Z_01a25623-2b76-7762-8aab-b101d67a8c4a.jsonl');
+assert.ok(createSessionStub(stubFile, 'Named', '/home/autere/work/x'), 'stub written');
+const stubLines = readFileSync(stubFile, 'utf-8').trim().split('\n').map((l) => JSON.parse(l));
+assert.strictEqual(stubLines[0].type, 'session');
+assert.strictEqual(stubLines[0].id, '01a25623-2b76-7762-8aab-b101d67a8c4a');
+assert.strictEqual(stubLines[0].cwd, '/home/autere/work/x');
+assert.strictEqual(stubLines[1].type, 'session_info');
+assert.strictEqual(stubLines[1].name, 'Named');
+assert.ok(createSessionStub(stubFile, 'Second'), 'existing file is not an error');
+assert.strictEqual(JSON.parse(readFileSync(stubFile, 'utf-8').split('\n')[1]).name, 'Named', 'an existing session file is never overwritten');
+assert.strictEqual(createSessionStub(join(root, 'sessions', 'no-id.jsonl'), 'x'), false, 'no id in the name = no stub (caller falls back to --name)');
 
 rmSync(root, { recursive: true, force: true });
 console.log('spawn-opts.check: OK');
