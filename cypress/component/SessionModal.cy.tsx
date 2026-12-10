@@ -188,6 +188,28 @@ describe('SessionModal', () => {
     });
   });
 
+  it('prefills the new-session workdirs from the sandbox defaults and lets them be removed', () => {
+    cy.intercept('GET', '**/api/v1/settings', {
+      success: true,
+      data: { piSandboxWorkdirs: ['/home/autere/repositories'] },
+    }).as('settings');
+    cy.intercept('GET', '**/api/v1/browse/roots', { success: true, data: [{ path: '/home/autere', access: 'rw' }] }).as('roots');
+    cy.intercept('GET', '**/api/v1/browse/list*', {
+      success: true,
+      data: [{ name: 'repositories', type: 'dir', size: 1, mtime: 1 }],
+    }).as('list');
+    mountModal({ canSetWorkdir: true });
+    cy.contains('button', 'New Session').click();
+    cy.wait('@settings');
+    cy.get('.modal-session .sortable-list-input').first().should('have.value', '/home/autere/repositories');
+    // Removing the default is how a session without workdirs is created
+    cy.get('.modal-session .sortable-list-remove').first().click();
+    cy.get('.session-create-btn').click();
+    cy.get('@onNewSession').should((stub: any) => {
+      expect(stub.firstCall.args[2], 'no workdirs sent').to.deep.equal([]);
+    });
+  });
+
   it('workdir validation: bogus path shows error and blocks create', () => {
     cy.intercept('GET', '**/api/v1/browse/roots', { success: true, data: [{ path: '/home/autere', access: 'rw' }] }).as('roots');
     cy.intercept('GET', '**/api/v1/browse/list*', { success: true, data: [{ name: 'code', type: 'dir', size: 1, mtime: 1 }] }).as('list');

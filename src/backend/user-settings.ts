@@ -1065,6 +1065,16 @@ export async function getUserSettingsSchema(user: string, imageModelOptions: { v
         type: 'text',
         placeholder: 'ghcr.io/randomcodemonkey/autere:latest',
                         description: `Run every pi agent session inside this docker container instead of on the host. The image must provide pi, bash and a user with uid 1001, and is validated on save. Empty = the default autere sandbox image.${getUserRole(user) === 'admin' ? ' off/none/disabled = run pi on the host (no isolation) — admin exit hatch for when something breaks.' : ''}`,      },
+      // Workdirs are an admin capability (validateWorkdirs), so the default
+      // list is only offered to admins — anyone else would get a 403.
+      ...(getUserRole(user) === 'admin' ? [{
+        key: 'piSandboxWorkdirs',
+        label: 'Default Workdirs',
+        type: 'list' as const,
+        listPlaceholder: '~/repositories',
+        listAddLabel: 'Add workdir',
+        description: 'Pre-filled in the New session dialog. Every new session then mounts these folders; remove them in the dialog to create a session without workdirs (a host session when the sandbox is off). Relative paths resolve from the server $HOME.',
+      }] : []),
     ],
   });
 

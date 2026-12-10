@@ -175,6 +175,22 @@ export const SessionView: React.FC<SessionViewProps> = ({
   const [cloneBusy, setCloneBusy] = useState(false);
   const [cloneError, setCloneError] = useState<string | null>(null);
 
+  // Default workdirs from Settings -> Sandbox (admin only). Seeded whenever
+  // the form is shown with an empty list, so it never clobbers an edit.
+  useEffect(() => {
+    if (!canSetWorkdir || view !== 'new') return;
+    let cancelled = false;
+    apiJSON<any>(API.settings.root)
+      .then((data) => {
+        if (cancelled) return;
+        const defaults = (Array.isArray(data?.piSandboxWorkdirs) ? data.piSandboxWorkdirs : [])
+          .filter((dir: unknown): dir is string => typeof dir === 'string' && !!dir.trim());
+        if (defaults.length) setNewWorkdirs((prev) => (prev.length ? prev : defaults));
+      })
+      .catch(() => { /* the form works without defaults */ });
+    return () => { cancelled = true; };
+  }, [canSetWorkdir, view]);
+
   // Persona choices for the new-session form
   useEffect(() => {
     apiJSON<any[]>(API.personas.root)

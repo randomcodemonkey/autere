@@ -681,6 +681,13 @@ container>` label. Host networking keeps the model router reachable on
 localhost. Backend wiring: `rpc-client.buildSandboxCommand` +
 user-session spawn options.
 
+`piSandboxWorkdirs` (Settings → Sandbox → Default Workdirs, admin only)
+pre-fills the New session dialog's workdir list, so checkouts under e.g.
+`~/repositories` need no manual entry per session. It is a UI default only:
+the backend still validates whatever the dialog sends, and clearing the list
+there creates a session without workdirs (a host session when the sandbox is
+off).
+
 ## Testing
 
 ```bash
