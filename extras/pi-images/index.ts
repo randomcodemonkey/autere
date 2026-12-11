@@ -275,12 +275,16 @@ function extraPrompt(config: RouterConfig): string {
  *  names the provider and its baseUrl/auth come from a sibling model (the
  *  codex image API ignores the model name anyway - the backend picks one). */
 export async function resolveUserModelTarget(ctx: any, modelId: string): Promise<SessionTarget | undefined> {
-	const models: any[] = ctx?.modelRegistry?.getModels?.() ?? [];
+	const registry = ctx?.modelRegistry;
+	// ModelRegistry has no getModels(); getAll() is the catalog (configured or
+	// not), getAvailable() only authenticated providers (kept for older pi).
+	const models: any[] = registry?.getAll?.() ?? registry?.getModels?.() ?? registry?.getAvailable?.() ?? [];
 	const model = models.find((m: any) => m.id === modelId || `${m.provider}/${m.id}` === modelId);
 	const slash = modelId.indexOf("/");
 	const source = model ?? (slash > 0 ? models.find((m: any) => m.provider === modelId.slice(0, slash)) : undefined);
 	if (!source) {
-		console.error(`[pi-images] configured image model "${modelId}" not found in the model catalog`);
+		const providers = [...new Set(models.map((m: any) => m.provider))].join(", ") || "none";
+		console.error(`[pi-images] configured image model "${modelId}" not found in the model catalog (providers: ${providers})`);
 		return undefined;
 	}
 	const api = String(source.api ?? "openai-completions");
@@ -290,15 +294,23 @@ export async function resolveUserModelTarget(ctx: any, modelId: string): Promise
 	}
 	let apiKey = "";
 	let headers: Record<string, string> = {};
+	let baseUrl = String(source.baseUrl || "").replace(/\/+$/, "");
 	try {
-		const auth = await ctx.modelRegistry.getAuth(source);
-		if (auth?.auth?.apiKey) apiKey = String(auth.auth.apiKey);
-		if (auth?.auth?.headers) headers = { ...auth.auth.headers };
+		// Credentials come from getApiKeyAndHeaders() (there is no getAuth() on
+		// the registry); it also applies a provider baseUrl override.
+		const resolved = await registry?.getApiKeyAndHeaders?.(source);
+		if (resolved?.ok) {
+			if (resolved.apiKey) apiKey = String(resolved.apiKey);
+			if (resolved.headers) headers = { ...resolved.headers };
+			if (resolved.baseUrl) baseUrl = String(resolved.baseUrl).replace(/\/+$/, "");
+		} else if (resolved && !resolved.ok) {
+			console.error(`[pi-images] no credentials for "${source.provider}/${source.id}": ${resolved.error}`);
+		}
 	} catch (err) {
 		console.error("[pi-images] model auth resolution failed:", err);
 	}
 	return {
-		baseUrl: String(source.baseUrl || "").replace(/\/+$/, ""),
+		baseUrl,
 		apiKey,
 		headers,
 		api,

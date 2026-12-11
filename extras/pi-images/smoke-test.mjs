@@ -241,10 +241,10 @@ try {
 	// a sibling model of that provider (baseUrl + OAuth) and a fake JWT token.
 	const registryCtx = {
 		modelRegistry: {
-			getModels: () => [
+			getAll: () => [
 				{ provider: "openai-codex", id: "gpt-6-astra", api: "openai-codex-responses", baseUrl: "https://chatgpt.com/backend-api" },
 			],
-			getAuth: async () => ({ auth: { apiKey: jwt }, source: "OAuth" }),
+			getApiKeyAndHeaders: async () => ({ ok: true, apiKey: jwt, headers: {} }),
 		},
 	};
 	const resolved = await resolveUserModelTarget(registryCtx, "openai-codex/gpt-image-2.5-sunburst");
@@ -253,8 +253,48 @@ try {
 		{ baseUrl: "https://chatgpt.com/backend-api", apiKey: jwt, modelId: "gpt-image-2", api: "openai-codex-responses" },
 		"provider prefix selects baseUrl/auth; the image model name is not needed",
 	);
+	// The registry's baseUrl override (auth-provided) wins when present.
+	const overrideCtx = {
+		modelRegistry: {
+			getAll: () => [{ provider: "openai-codex", id: "gpt-6-astra", api: "openai-codex-responses", baseUrl: "https://ignored" }],
+			getApiKeyAndHeaders: async () => ({ ok: true, apiKey: "k", headers: {}, baseUrl: "https://override/v1/" }),
+		},
+	};
+	assert.strictEqual(
+		(await resolveUserModelTarget(overrideCtx, "openai-codex/x")).baseUrl,
+		"https://override/v1",
+		"auth-resolved baseUrl wins",
+	);
+
 	globalThis.fetch = chatStub;
 
-	console.log("smoke-test: all 13 cases OK");} finally {
+	// 14. Real pi ModelRegistry (1.8.x API): getAll() + getApiKeyAndHeaders(),
+	// no getModels()/getAuth() - the shape the tool sees in a live session.
+	const { ModelRegistry, ModelRuntime } = await import("@earendil-works/pi-coding-agent");
+	const realDir = mkdtempSync(join(tmpdir(), "pi-images-real-"));
+	const envKeys = ["PI_CODING_AGENT_DIR", "NINE_ROUTER_BASE_URL", "NINE_ROUTER_API_KEY"].map((k) => [k, process.env[k]]);
+	try {
+		delete process.env.NINE_ROUTER_BASE_URL;
+		delete process.env.NINE_ROUTER_API_KEY;
+		process.env.PI_CODING_AGENT_DIR = realDir;
+		writeFileSync(join(realDir, "auth.json"), JSON.stringify({
+			"openai-codex": { type: "oauth", access: jwt, refresh: "r", expires: 4102444800000, accountId: "acct-1" },
+		}));
+		const runtime = await ModelRuntime.create({ allowModelNetwork: false });
+		const realResolved = await resolveUserModelTarget({ modelRegistry: new ModelRegistry(runtime) }, "openai-codex/gpt-image-2.5-sunburst");
+		assert.ok(realResolved, "resolves against the real ModelRegistry (no getModels() there)");
+		assert.strictEqual(realResolved.api, "openai-codex-responses");
+		assert.strictEqual(realResolved.modelId, "gpt-image-2");
+		assert.strictEqual(realResolved.baseUrl, "https://chatgpt.com/backend-api");
+		assert.strictEqual(realResolved.apiKey, jwt, "OAuth token read through getApiKeyAndHeaders");
+	} finally {
+		for (const [k, v] of envKeys) {
+			if (v === undefined) delete process.env[k];
+			else process.env[k] = v;
+		}
+		rmSync(realDir, { recursive: true, force: true });
+	}
+
+	console.log("smoke-test: all 14 cases OK");} finally {
 	globalThis.fetch = origFetch;
 }
