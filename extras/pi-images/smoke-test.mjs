@@ -3,7 +3,10 @@
 // fresh-image demotion, eviction, reasoning_effort scrub; and image model
 // selection (a configured model wins over discovery).
 import assert from "node:assert";
-import { scrubFetch, resolveImageModel, resolveImageSize, generateViaChat } from "./index.ts";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { scrubFetch, resolveImageModel, resolveImageSize, generateViaChat, loadRouterConfig, imagesApiUrl } from "./index.ts";
 
 const origFetch = globalThis.fetch;
 let captured;
@@ -123,7 +126,32 @@ try {
 	await generateViaChat({ baseUrl: "https://9r/v1", apiKey: "x" }, "openrouter/nano", "prompt");
 	assert.ok(!("image_config" in JSON.parse(captured.init.body)), "no image_config when no size is set");
 
-	console.log("smoke-test: all 7 cases OK");
-} finally {
+	// 8. Image settings belong to pi-images, not the router client: a config
+	// file without baseUrl (non-9router deployment) must still yield them.
+	const envDir = mkdtempSync(join(tmpdir(), "pi-images-"));
+	const saved = ["PI_CODING_AGENT_DIR", "NINE_ROUTER_BASE_URL", "NINE_ROUTER_API_KEY"].map((k) => [k, process.env[k]]);
+	delete process.env.NINE_ROUTER_BASE_URL;
+	delete process.env.NINE_ROUTER_API_KEY;
+	process.env.PI_CODING_AGENT_DIR = envDir;
+	try {
+		writeFileSync(join(envDir, "9router-config.json"), JSON.stringify({ imageModel: "other/gpt-image-x", imageSizes: { "other/gpt-image-x": "2K" } }));
+		const loaded = loadRouterConfig();
+		assert.strictEqual(loaded.imageModel, "other/gpt-image-x", "imageModel read without a router baseUrl");
+		assert.deepStrictEqual(loaded.imageSizes, { "other/gpt-image-x": "2K" }, "imageSizes read without a router baseUrl");
+	} finally {
+		for (const [k, v] of saved) {
+			if (v === undefined) delete process.env[k];
+			else process.env[k] = v;
+		}
+		rmSync(envDir, { recursive: true, force: true });
+	}
+
+	// 9. Images API URL: no duplicated /v1 when the baseUrl already has it
+	// (pi model baseUrls and the 9router target do).
+	assert.strictEqual(imagesApiUrl("https://9r/v1"), "https://9r/v1/images/generations", "no /v1/v1");
+	assert.strictEqual(imagesApiUrl("https://9r/v1/"), "https://9r/v1/images/generations", "trailing slash tolerated");
+	assert.strictEqual(imagesApiUrl("https://api.example.com"), "https://api.example.com/v1/images/generations", "bare host gets /v1");
+
+	console.log("smoke-test: all 9 cases OK");} finally {
 	globalThis.fetch = origFetch;
 }

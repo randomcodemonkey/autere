@@ -285,29 +285,31 @@ function piAgentDir(): string {
 	return process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
 }
 
-function loadRouterConfig(): RouterConfig {
-	const baseUrl = process.env.NINE_ROUTER_BASE_URL;
-	const apiKey = process.env.NINE_ROUTER_API_KEY;
-	if (baseUrl && apiKey) return { baseUrl: baseUrl.replace(/\/+$/, ""), apiKey };
+export function loadRouterConfig(): RouterConfig {
+	const envUrl = process.env.NINE_ROUTER_BASE_URL;
+	const envKey = process.env.NINE_ROUTER_API_KEY;
 
 	const configPath = join(piAgentDir(), "9router-config.json");
+	let data: any;
 	if (existsSync(configPath)) {
 		try {
-			const data = JSON.parse(readFileSync(configPath, "utf-8"));
-			if (data.baseUrl) {
-				return {
-					baseUrl: String(data.baseUrl).replace(/\/+$/, ""),
-					apiKey: String(data.apiKey || apiKey || ""),
-					...(data.imageModel ? { imageModel: String(data.imageModel) } : {}),
-					...(data.imageExtraPrompt !== undefined ? { imageExtraPrompt: String(data.imageExtraPrompt) } : {}),
-					...(data.imageSizes && typeof data.imageSizes === "object" ? { imageSizes: data.imageSizes as Record<string, string> } : {}),
-				};
-			}
+			data = JSON.parse(readFileSync(configPath, "utf-8"));
 		} catch (err) {
 			console.error("[pi-images] Failed to parse 9router-config.json:", err);
 		}
 	}
-	return { baseUrl: "http://localhost:20128", apiKey: apiKey || "" };
+	// These are pi-images' own settings, not the router client's: on a
+	// non-9router deployment the file has no baseUrl and they must still be
+	// returned, or every generate_image call claims "no image model configured".
+	const image: Partial<RouterConfig> = {
+		...(data?.imageModel ? { imageModel: String(data.imageModel) } : {}),
+		...(data?.imageExtraPrompt !== undefined ? { imageExtraPrompt: String(data.imageExtraPrompt) } : {}),
+		...(data?.imageSizes && typeof data.imageSizes === "object" ? { imageSizes: data.imageSizes as Record<string, string> } : {}),
+	};
+
+	if (envUrl && envKey) return { baseUrl: envUrl.replace(/\/+$/, ""), apiKey: envKey, ...image };
+	if (data?.baseUrl) return { baseUrl: String(data.baseUrl).replace(/\/+$/, ""), apiKey: String(data.apiKey || envKey || ""), ...image };
+	return { baseUrl: "http://localhost:20128", apiKey: envKey || "", ...image };
 }
 
 /**
@@ -411,6 +413,13 @@ export async function generateViaChat(
 	return parts;
 }
 
+/** Images API URL: baseUrls here already end in /v1 (pi model convention, and
+ *  the 9router target appends it), so only a bare host still needs the prefix. */
+export function imagesApiUrl(baseUrl: string): string {
+	const root = baseUrl.replace(/\/+$/, "");
+	return `${/\/v1$/.test(root) ? root : `${root}/v1`}/images/generations`;
+}
+
 /** Fallback: POST /v1/images/generations (b64_json response format). */
 async function generateViaImagesApi(
 	config: RouterConfig,
@@ -422,7 +431,7 @@ async function generateViaImagesApi(
 ): Promise<OutputPart[]> {
 	const headers: Record<string, string> = { "Content-Type": "application/json", ...extraHeaders };
 	if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-	const res = await fetch(`${config.baseUrl}/v1/images/generations`, {
+	const res = await fetch(imagesApiUrl(config.baseUrl), {
 		method: "POST",
 		headers,
 		body: JSON.stringify({ model, prompt, n: 1, response_format: "b64_json", ...(size ? { size } : {}) }),
