@@ -1,8 +1,12 @@
 name: Release build
 
-# Any commit whose subject is `version: <semver>` produces a multi-arch
-# docker image (linux/amd64 + linux/arm64) tagged with the version and
-# `latest`, and pushes it to GitHub Container Registry (ghcr.io).
+# A v<semver> tag push publishes a multi-arch image (linux/amd64 +
+# linux/arm64) tagged with the version and `latest` to GitHub Container
+# Registry (ghcr.io). Each arch is built and smoke-tested on a NATIVE runner
+# (ubuntu-24.04 / ubuntu-24.04-arm) and the two digests are merged into one
+# manifest list -- no QEMU emulation, which SIGILLs on current Node releases
+# (node >= 26.14 is PIE; qemu's pointer-auth emulation faults under 5-level
+# paging hosts).
 on:
   push:
     tags: ['v*']
@@ -15,85 +19,119 @@ env:
   IMAGE: ghcr.io/randomcodemonkey/autere
 
 jobs:
-  release:
-    runs-on: ubuntu-latest
+  version:
+    runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.commit.outputs.version }}
     steps:
       - uses: actions/checkout@v5
 
       - id: commit
-        name: Resolve version from commit subject (or v-tag)
+        name: Resolve version from the v-tag
         run: |
-          if [[ $GITHUB_REF == refs/tags/v* ]]; then
-            v="${GITHUB_REF#refs/tags/v}"
-          else
-            subj="$(git log -1 --pretty=%s)"
-            v="$(echo "$subj" | sed -nE 's/^version: ([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?)$/\1/p')"
-            if [[ -z "$v" ]]; then
-              echo "::notice::commit subject '$subj' is not 'version: <semver>' — nothing to release"
-              echo "skip=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
+          v="${GITHUB_REF#refs/tags/v}"
+          if [[ ! "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag '$GITHUB_REF' is not v<semver>"
+            exit 1
           fi
           # Guard against a tag that disagrees with version.txt
-          if [[ ! -f version.txt ]] || [[ "$(cat version.txt | tr -d '[:space:]')" != "$v" ]]; then
-            echo "::error::version mismatch: commit/tag says $v, version.txt says $(cat version.txt 2>/dev/null || echo MISSING)"
+          if [[ ! -f version.txt ]] || [[ "$(tr -d '[:space:]' < version.txt)" != "$v" ]]; then
+            echo "::error::version mismatch: tag says $v, version.txt says $(cat version.txt 2>/dev/null || echo MISSING)"
             exit 1
           fi
           echo "version=$v" >> "$GITHUB_OUTPUT"
 
-      - name: Set up QEMU (arm64 emulation)
-        if: steps.commit.outputs.skip != 'true'
-        uses: docker/setup-qemu-action@v4
+  build-amd64:
+    needs: version
+    runs-on: ubuntu-24.04
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Push by digest only; `merge` gives the digests their tags.
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/amd64
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=amd64
+          cache-to: type=gha,mode=max,scope=amd64
 
-      - name: Set up Docker Buildx
-        if: steps.commit.outputs.skip != 'true'
-        uses: docker/setup-buildx-action@v4
+  build-arm64:
+    needs: version
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: docker/Dockerfile
+          platforms: linux/arm64
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=arm64
+          cache-to: type=gha,mode=max,scope=arm64
 
-      - name: Log in to GHCR
-        if: steps.commit.outputs.skip != 'true'
-        uses: docker/login-action@v4
+  merge:
+    needs: [version, build-amd64, build-arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push ${{ env.IMAGE }}:${{ steps.commit.outputs.version }}
-        if: steps.commit.outputs.skip != 'true'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: docker/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: |
-            ${{ env.IMAGE }}:${{ steps.commit.outputs.version }}
-            ${{ env.IMAGE }}:latest
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+      - name: Create the multi-arch manifest (${{ needs.version.outputs.version }} + latest)
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker buildx imagetools create \
+            -t "$IMAGE:$VERSION" \
+            -t "$IMAGE:latest" \
+            "$IMAGE@${{ needs.build-amd64.outputs.digest }}" \
+            "$IMAGE@${{ needs.build-arm64.outputs.digest }}"
+
+      - name: Verify the manifest
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: docker buildx imagetools inspect "$IMAGE:$VERSION"
 
   smoke-test:
-    needs: release
-    if: needs.release.outputs.version != ''
-    runs-on: ubuntu-latest
+    needs: [version, merge]
     strategy:
       fail-fast: false
       matrix:
-        platform: [linux/amd64, linux/arm64]
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v5
 
-      - name: Set up QEMU (arm64 emulation)
-        if: matrix.platform == 'linux/arm64'
-        uses: docker/setup-qemu-action@v4
-
-      - name: Log in to GHCR
-        uses: docker/login-action@v4
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run smoke test on ${{ matrix.platform }}
-        run: docker/smoke-test.sh ${{ env.IMAGE }}:${{ needs.release.outputs.version }} ${{ matrix.platform }}
+        run: docker/smoke-test.sh "$IMAGE:${{ needs.version.outputs.version }}" "${{ matrix.platform }}"

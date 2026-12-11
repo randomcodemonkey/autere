@@ -67,8 +67,10 @@ be included in that commit. The Docker build also uses the current worktree.
 The GitHub release workflow is separate. It starts only when a `v*` Git tag
 is pushed, requires the tag version to match `version.txt`, then builds and
 pushes the multi-arch (`linux/amd64` + `linux/arm64`) image to GHCR and runs
-the smoke-test matrix below. A `version: X.Y.Z` commit without a pushed tag
-does not trigger the current workflow.
+the smoke-test matrix below. Each arch is built on its own native runner
+(`ubuntu-24.04` / `ubuntu-24.04-arm`), pushed by digest and merged into one
+manifest list -- no QEMU emulation. A `version: X.Y.Z` commit without a
+pushed tag does not trigger the current workflow.
 
 ## Release smoke test
 
@@ -86,10 +88,10 @@ reach 9router), mounts
 docker.sock (group_add of the socket's host gid, sandbox spawns need it),
 anonymous volumes at ~/.autere and ~/.pi (planSandboxMounts requires the
 pi env dir volume-backed), and AUTERE_SANDBOX_IMAGE=<the image itself>.
-DOCKER_DEFAULT_PLATFORM pins nested sandboxes to the CI runner's native
-architecture so an emulated arm64 outer container does not start a second
-arm64-emulated pi. The release workflow runs it as a `smoke-test` matrix job
-after the image push.
+DOCKER_DEFAULT_PLATFORM pins nested sandboxes to the outer container's
+architecture, so the arm64 leg spawns arm64 sandboxes natively. The release
+workflow runs it as a `smoke-test` matrix job -- one native runner per
+platform -- after the manifest merge.
 
 ## Non-Negotiable Policies
 

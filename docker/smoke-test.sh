@@ -41,9 +41,10 @@ poll() {
 log "starting container from $IMAGE ($PLATFORM)"
 # group_add: the host docker.sock gid, so the backend can talk to the daemon
 DOCKER_GID=$(stat -c %g /var/run/docker.sock)
-# The CI runner is amd64 even for the arm64 matrix leg. Keep the nested
-# sandbox native to the host, and share the host network so its localhost
-# router address resolves to the backend's 9router process.
+# Nested sandboxes must match the outer image's architecture: CI runs each
+# platform on a native runner, so pinning amd64 here would need qemu on the
+# arm64 leg. Host networking lets a sandbox reach the backend's 9router on
+# localhost.
 docker run -d --name "$CONTAINER" --platform "$PLATFORM" --network host \
   --group-add "$DOCKER_GID" \
   -e INITIAL_PASSWORD="$PI_MONITOR_PASSWORD" \
@@ -51,13 +52,13 @@ docker run -d --name "$CONTAINER" --platform "$PLATFORM" --network host \
   -e AUTERE_PORT="$BACKEND_PORT" \
   -e AUTERE_NINE_ROUTER_URL="$ROUTER_URL" \
   -e AUTERE_SANDBOX_IMAGE="$IMAGE" \
-  -e DOCKER_DEFAULT_PLATFORM=linux/amd64 \
+  -e DOCKER_DEFAULT_PLATFORM="$PLATFORM" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$CONTAINER-data":/home/autere/.autere \
   -v "$CONTAINER-pi":/home/autere/.pi \
   "$IMAGE" >/dev/null || die "container did not start"
 
-# 1. backend starts and accepts login (arm64 + QEMU emulation boots slowly)
+# 1. backend starts and accepts login (first boot is slow)
 login() {
   container curl -sf -X POST "$BACKEND_URL/api/v1/auth/login" -H 'content-type: application/json' \
     -d "{\"user\":\"admin\",\"password\":\"$PI_MONITOR_PASSWORD\"}"
