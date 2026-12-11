@@ -6,7 +6,19 @@ import assert from "node:assert";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { scrubFetch, resolveImageModel, resolveImageSize, generateViaChat, loadRouterConfig, imagesApiUrl } from "./index.ts";
+import {
+	scrubFetch,
+	resolveImageModel,
+	resolveImageSize,
+	resolveUserModelTarget,
+	generateViaChat,
+	generateViaImagesApi,
+	generateViaCodexImages,
+	codexImagesUrl,
+	chatgptAccountId,
+	loadRouterConfig,
+	imagesApiUrl,
+} from "./index.ts";
 
 const origFetch = globalThis.fetch;
 let captured;
@@ -152,6 +164,97 @@ try {
 	assert.strictEqual(imagesApiUrl("https://9r/v1/"), "https://9r/v1/images/generations", "trailing slash tolerated");
 	assert.strictEqual(imagesApiUrl("https://api.example.com"), "https://api.example.com/v1/images/generations", "bare host gets /v1");
 
-	console.log("smoke-test: all 9 cases OK");} finally {
+	// 10. Codex subscription image contract: URL, account-id header, body.
+	const jwt = `h.${Buffer.from(JSON.stringify({ "https://api.openai.com/auth": { chatgpt_account_id: "acct-1" } })).toString("base64url")}.s`;
+	assert.strictEqual(chatgptAccountId(jwt), "acct-1", "account id decoded from the JWT");
+	assert.strictEqual(chatgptAccountId("not-a-jwt"), undefined, "junk token yields no account id");
+	assert.strictEqual(codexImagesUrl("https://chatgpt.com/backend-api/", false), "https://chatgpt.com/backend-api/codex/images/generations");
+	assert.strictEqual(codexImagesUrl("https://chatgpt.com/backend-api", true), "https://chatgpt.com/backend-api/codex/images/edits");
+
+	const codexTarget = {
+		baseUrl: "https://chatgpt.com/backend-api",
+		apiKey: jwt,
+		headers: { "x-provider": "y" },
+		modelId: "gpt-image-2",
+		api: "openai-codex-responses",
+	};
+	const codexCalls = [];
+	globalThis.fetch = async (url, init) => {
+		codexCalls.push({ url, init });
+		return new Response(JSON.stringify({ created: 1, background: "opaque", data: [{ b64_json: "iVBORw0KGgo=" }] }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	};
+	let parts = await generateViaCodexImages(codexTarget, "a red bicycle");
+	assert.strictEqual(codexCalls[0].url, "https://chatgpt.com/backend-api/codex/images/generations");
+	const ch = codexCalls[0].init.headers;
+	assert.strictEqual(ch.Authorization, `Bearer ${jwt}`, "bearer token sent");
+	assert.strictEqual(ch["chatgpt-account-id"], "acct-1", "account id header sent");
+	assert.strictEqual(ch.originator, "pi");
+	assert.strictEqual(ch["OpenAI-Beta"], "responses=experimental");
+	assert.ok(ch["x-codex-image-turn-id"], "turn id header sent");
+	assert.strictEqual(ch["x-provider"], "y", "provider headers kept");
+	let cb = JSON.parse(codexCalls[0].init.body);
+	assert.deepStrictEqual(
+		{ prompt: cb.prompt, background: cb.background, model: cb.model, quality: cb.quality, size: cb.size, images: cb.images },
+		{ prompt: "a red bicycle", background: "opaque", model: "gpt-image-2", quality: "auto", size: "auto", images: undefined },
+		"subscription contract body (backend picks the image model)",
+	);
+	assert.deepStrictEqual(parts, [{ type: "image", mimeType: "image/png", data: "iVBORw0KGgo=" }], "b64_json decoded");
+
+	// 11. Edits go to /edits with the reference images, and text parts join.
+	await generateViaCodexImages(codexTarget, [
+		{ type: "text", text: "make the sky orange" },
+		{ type: "text", text: "keep framing" },
+		{ type: "image", mimeType: "image/png", data: "AAAA" },
+	]);
+	assert.strictEqual(codexCalls[1].url, "https://chatgpt.com/backend-api/codex/images/edits");
+	cb = JSON.parse(codexCalls[1].init.body);
+	assert.strictEqual(cb.prompt, "make the sky orange\n\nkeep framing", "text parts joined into the prompt");
+	assert.strictEqual(cb.background, "auto", "reference images imply background auto");
+	assert.deepStrictEqual(cb.images, [{ image_url: "data:image/png;base64,AAAA" }]);
+
+	// 12. GPT Image models reject response_format: retried once without it.
+	const imageCalls = [];
+	globalThis.fetch = async (url, init) => {
+		imageCalls.push({ url, init });
+		const body = JSON.parse(init.body);
+		if ("response_format" in body) {
+			return new Response(JSON.stringify({ error: { message: "Unknown parameter: 'response_format'." } }), {
+				status: 400,
+				headers: { "content-type": "application/json" },
+			});
+		}
+		return new Response(JSON.stringify({ data: [{ b64_json: "iVBORw0KGgo=" }] }), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	};
+	parts = await generateViaImagesApi({ baseUrl: "https://api.openai.com/v1", apiKey: "sk-x" }, "gpt-image-2.5-sunburst", "prompt");
+	assert.strictEqual(imageCalls.length, 2, "retried once without response_format");
+	assert.ok("response_format" in JSON.parse(imageCalls[0].init.body));
+	assert.ok(!("response_format" in JSON.parse(imageCalls[1].init.body)), "retry drops response_format");
+	assert.strictEqual(parts[0].data, "iVBORw0KGgo=");
+
+	// 13. A provider-qualified id whose model is NOT in the catalog resolves via
+	// a sibling model of that provider (baseUrl + OAuth) and a fake JWT token.
+	const registryCtx = {
+		modelRegistry: {
+			getModels: () => [
+				{ provider: "openai-codex", id: "gpt-6-astra", api: "openai-codex-responses", baseUrl: "https://chatgpt.com/backend-api" },
+			],
+			getAuth: async () => ({ auth: { apiKey: jwt }, source: "OAuth" }),
+		},
+	};
+	const resolved = await resolveUserModelTarget(registryCtx, "openai-codex/gpt-image-2.5-sunburst");
+	assert.deepStrictEqual(
+		{ baseUrl: resolved.baseUrl, apiKey: resolved.apiKey, modelId: resolved.modelId, api: resolved.api },
+		{ baseUrl: "https://chatgpt.com/backend-api", apiKey: jwt, modelId: "gpt-image-2", api: "openai-codex-responses" },
+		"provider prefix selects baseUrl/auth; the image model name is not needed",
+	);
+	globalThis.fetch = chatStub;
+
+	console.log("smoke-test: all 13 cases OK");} finally {
 	globalThis.fetch = origFetch;
 }

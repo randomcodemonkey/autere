@@ -1137,7 +1137,7 @@ export async function getUserSettingsSchema(user: string, imageModelOptions: { v
           key: 'imageModel',
           label: 'Image Model',
           type: 'text' as const,
-          description: 'Model id used for image generation: "provider/model-id" picks that provider (any provider in pi\'s model catalog, not just the default one), a bare "model-id" searches all providers. The model must use the openai-completions API and have credentials configured. There is no model discovery here, so a wrong id only fails at generation time.',
+          description: 'Model id used for image generation: "provider/model-id" picks that provider (any provider in pi\'s model catalog, not just the default one), a bare "model-id" searches all providers. openai-completions models are called over chat/images; a ChatGPT/Codex subscription provider (openai-codex) uses its /codex/images endpoint, where the backend chooses the image model and only the provider part matters. There is no model discovery here, so a wrong id only fails at generation time.',
         },
         // Per-model sizes need 9router's model ids; elsewhere the model is a
         // single hand-typed id and the size would have nowhere to attach.

@@ -354,8 +354,10 @@ dist/                  # Built frontend, served by backend
 cypress/
   component/           # Component tests (~256; no server needed, Vite dev server)
   e2e/                 # Full-app tests (own isolated backend)
-extras/pi-images/      # pi extension: generate_image tool via 9router (symlinked
-                       # from ~/.pi/agent/extensions/pi-images)
+extras/pi-images/      # pi extension: generate_image via 9router, or (outside a
+                       # 9router deployment) a cataloged provider; openai-codex
+                       # uses /codex/images/* on the ChatGPT subscription
+                       # (symlinked from ~/.pi/agent/extensions/pi-images)
 extras/pi-filetools/   # pi extension: file tooling with content cache + edit-ignore
                        # (bash edit detection sweeps the cwd AND every dir the
                        # command cd's into, and content-checks freshly stamped

@@ -13,10 +13,14 @@
  *     9router-config.json > first capabilities.imageOutput model discovered
  *     from GET /v1/models (configured model falls back to discovery if it
  *     is no longer available).
+ *   - Outside a 9router deployment imageModel names a model in pi's catalog
+ *     ("model-id" or "provider/model-id"); a ChatGPT/Codex subscription
+ *     provider (api openai-codex-responses) uses /codex/images/*, where the
+ *     backend picks the image model.
  */
 
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { Type } from "typebox";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, isAbsolute, join, resolve } from "node:path";
@@ -220,7 +224,13 @@ interface SessionTarget {
 	apiKey: string;
 	headers: Record<string, string>;
 	modelId: string;
+	/** Catalog API of the resolved model; selects the request shape. */
+	api: string;
 }
+
+/** ChatGPT/Codex subscription image API: the backend picks the image model. */
+const CODEX_IMAGES_MODEL = "gpt-image-2";
+const CODEX_APIS = new Set(["openai-codex-responses"]);
 
 interface RouterConfig {
 	baseUrl: string;
@@ -258,27 +268,42 @@ function extraPrompt(config: RouterConfig): string {
 
 /** Resolve a USER-SUPPLIED model id (Settings -> Images input) against pi's
  *  catalog: only providers with resolvable auth can serve image generation.
- *  Used when the active provider is NOT 9router (no discovery there). */
-async function resolveUserModelTarget(ctx: any, modelId: string): Promise<SessionTarget | undefined> {
-	const model = ctx?.modelRegistry?.getModels?.().find((m: any) => m.id === modelId || `${m.provider}/${m.id}` === modelId);
-	if (!model) {
+ *  Used when the active provider is NOT 9router (no discovery there).
+ *
+ *  Accepts "model-id" and "provider/model-id". A provider-qualified id whose
+ *  model is NOT in the catalog still works when the provider is: "provider"
+ *  names the provider and its baseUrl/auth come from a sibling model (the
+ *  codex image API ignores the model name anyway - the backend picks one). */
+export async function resolveUserModelTarget(ctx: any, modelId: string): Promise<SessionTarget | undefined> {
+	const models: any[] = ctx?.modelRegistry?.getModels?.() ?? [];
+	const model = models.find((m: any) => m.id === modelId || `${m.provider}/${m.id}` === modelId);
+	const slash = modelId.indexOf("/");
+	const source = model ?? (slash > 0 ? models.find((m: any) => m.provider === modelId.slice(0, slash)) : undefined);
+	if (!source) {
 		console.error(`[pi-images] configured image model "${modelId}" not found in the model catalog`);
 		return undefined;
 	}
-	if (model.api && String(model.api) !== "openai-completions") {
-		console.error(`[pi-images] model "${modelId}" API "${model.api}" is not openai-completions — direct image generation unsupported`);
+	const api = String(source.api ?? "openai-completions");
+	if (api !== "openai-completions" && !CODEX_APIS.has(api)) {
+		console.error(`[pi-images] model "${modelId}" API "${api}" is not supported for image generation`);
 		return undefined;
 	}
 	let apiKey = "";
 	let headers: Record<string, string> = {};
 	try {
-		const auth = await ctx.modelRegistry.getAuth(model);
+		const auth = await ctx.modelRegistry.getAuth(source);
 		if (auth?.auth?.apiKey) apiKey = String(auth.auth.apiKey);
 		if (auth?.auth?.headers) headers = { ...auth.auth.headers };
 	} catch (err) {
 		console.error("[pi-images] model auth resolution failed:", err);
 	}
-	return { baseUrl: String(model.baseUrl || "").replace(/\/+$/, ""), apiKey, headers, modelId: model.id };
+	return {
+		baseUrl: String(source.baseUrl || "").replace(/\/+$/, ""),
+		apiKey,
+		headers,
+		api,
+		modelId: CODEX_APIS.has(api) ? CODEX_IMAGES_MODEL : String(model?.id ?? modelId),
+	};
 }
 
 function piAgentDir(): string {
@@ -420,8 +445,22 @@ export function imagesApiUrl(baseUrl: string): string {
 	return `${/\/v1$/.test(root) ? root : `${root}/v1`}/images/generations`;
 }
 
-/** Fallback: POST /v1/images/generations (b64_json response format). */
-async function generateViaImagesApi(
+/** Images-API reply items -> parts (shared by the platform and codex images
+ *  endpoints: both answer { data: [{ b64_json } | { url }] }). */
+function partsFromImageData(items: any[]): OutputPart[] {
+	const parts: OutputPart[] = [];
+	for (const item of items) {
+		if (item?.b64_json) parts.push({ type: "image", mimeType: "image/png", data: item.b64_json });
+		else if (item?.url) parts.push({ type: "text", text: `![generated image](${item.url})` });
+	}
+	if (!parts.length) throw new Error("response contained no image");
+	return parts;
+}
+
+/** Fallback: POST /v1/images/generations (b64_json response format).
+ *  GPT Image models reject `response_format` (they always answer b64_json), so
+ *  a rejection naming that parameter is retried once without it. */
+export async function generateViaImagesApi(
 	config: RouterConfig,
 	model: string,
 	prompt: string,
@@ -431,25 +470,93 @@ async function generateViaImagesApi(
 ): Promise<OutputPart[]> {
 	const headers: Record<string, string> = { "Content-Type": "application/json", ...extraHeaders };
 	if (config.apiKey) headers.Authorization = `Bearer ${config.apiKey}`;
-	const res = await fetch(imagesApiUrl(config.baseUrl), {
+	const send = (withFormat: boolean) =>
+		fetch(imagesApiUrl(config.baseUrl), {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				model,
+				prompt,
+				n: 1,
+				...(withFormat ? { response_format: "b64_json" } : {}),
+				...(size ? { size } : {}),
+			}),
+			signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+		});
+	let res = await send(true);
+	let body = await res.json();
+	if (!res.ok && /response_format/i.test(body?.error?.message ?? "")) {
+		res = await send(false);
+		body = await res.json();
+	}
+	if (!res.ok) throw new Error(body?.error?.message || `HTTP ${res.status}`);
+	return partsFromImageData(body?.data ?? []);
+}
+
+/** Codex subscription image endpoint: generate, or edit when images are given. */
+export function codexImagesUrl(baseUrl: string, edit: boolean): string {
+	return `${baseUrl.replace(/\/+$/, "")}/codex/images/${edit ? "edits" : "generations"}`;
+}
+
+/** chatgpt-account-id routing hint, carried inside the OAuth access token. */
+export function chatgptAccountId(token: string): string | undefined {
+	try {
+		const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
+		const id = claims?.["https://api.openai.com/auth"]?.chatgpt_account_id;
+		return typeof id === "string" && id ? id : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** ChatGPT/Codex subscription image generation (quota of the signed-in plan,
+ *  no API key). Body/headers follow the Codex contract: the backend selects
+ *  the image model, size and quality for images transport requests. */
+export async function generateViaCodexImages(
+	target: SessionTarget,
+	prompt: string | OutputPart[],
+	signal?: AbortSignal,
+	extraHeaders?: Record<string, string>,
+): Promise<OutputPart[]> {
+	// The prompt string carries extra instructions for edits, so join text parts.
+	const content = typeof prompt === "string" ? [{ type: "text" as const, text: prompt }] : prompt;
+	const text = content
+		.filter((p) => p.type === "text" && p.text)
+		.map((p) => p.text)
+		.join("\n\n");
+	const images = content.filter((p) => p.type === "image" && p.data);
+	const headers: Record<string, string> = {
+		"Content-Type": "application/json",
+		accept: "application/json",
+		originator: "pi",
+		"OpenAI-Beta": "responses=experimental",
+		"x-codex-image-turn-id": randomUUID(),
+		...extraHeaders,
+		...target.headers,
+	};
+	if (target.apiKey) {
+		headers.Authorization = `Bearer ${target.apiKey}`;
+		const accountId = chatgptAccountId(target.apiKey);
+		if (accountId) headers["chatgpt-account-id"] = accountId;
+	}
+	const res = await fetch(codexImagesUrl(target.baseUrl, images.length > 0), {
 		method: "POST",
 		headers,
-		body: JSON.stringify({ model, prompt, n: 1, response_format: "b64_json", ...(size ? { size } : {}) }),
+		body: JSON.stringify({
+			prompt: text,
+			background: images.length ? "auto" : "opaque",
+			model: CODEX_IMAGES_MODEL,
+			quality: "auto",
+			size: "auto",
+			...(images.length
+				? { images: images.map((i) => ({ image_url: `data:${i.mimeType};base64,${i.data}` })) }
+				: {}),
+		}),
 		signal: signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
 	});
 	const body = await res.json();
-	if (!res.ok) {
-		const msg = body?.error?.message || `HTTP ${res.status}`;
-		throw new Error(msg);
-	}
-	const items: any[] = body?.data ?? [];
-	const parts: OutputPart[] = [];
-	for (const item of items) {
-		if (item?.b64_json) parts.push({ type: "image", mimeType: "image/png", data: item.b64_json });
-		else if (item?.url) parts.push({ type: "text", text: `![generated image](${item.url})` });
-	}
-	if (!parts.length) throw new Error("response contained no image");
-	return parts;
+	if (!res.ok) throw new Error(body?.error?.message || body?.detail || `HTTP ${res.status}`);
+	return partsFromImageData(body?.data ?? []);
 }
 
 export default function (pi: ExtensionAPI) {
@@ -497,7 +604,8 @@ export default function (pi: ExtensionAPI) {
 		label: "Generate Image",
 		description:
 			"Generate an image from a text prompt using an image-generation model " +
-			"(via 9router). Use when the user asks to draw, create, or generate a " +
+			"(9router, or the provider of the configured image model). Use when the " +
+			"user asks to draw, create, or generate a " +
 			"picture. Write a detailed, descriptive prompt for best results. " +
 			"The generated image is rendered to the user automatically in autere — " +
 			"do NOT also save_file it (that shows it twice). save_file only when the " +
@@ -540,6 +648,7 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			const model = is9router ? await resolveImageModel(config) : session!.modelId;
+			const codex = !is9router && CODEX_APIS.has(session!.api);
 			if (!model) {
 				return {
 					content: [
@@ -561,7 +670,9 @@ export default function (pi: ExtensionAPI) {
 					details: { model },
 				};
 			}
-			const size = resolveImageSize(config, model, params.size);
+			// The codex images contract fixes size and quality ("auto"): the
+			// backend decides, so a requested 1K/2K/4K is deliberately dropped.
+			const size = codex ? undefined : resolveImageSize(config, model, params.size);
 			onUpdate?.({ content: [{ type: "text", text: `Generating image with ${model}${size ? ` at ${size}` : ""}…` }], details: {} });
 
 			// 9router's config baseUrl has no /v1 (its client adds it); session
@@ -571,12 +682,16 @@ export default function (pi: ExtensionAPI) {
 				: { baseUrl: session!.baseUrl, apiKey: session!.apiKey };
 			let parts: OutputPart[];
 			try {
-				try {
-					parts = await generateViaChat(target as RouterConfig, model, params.prompt, signal, session?.headers, size);
-				} catch (chatErr: any) {
-					if (signal?.aborted) throw chatErr;
-					console.error("[pi-images] chat/modality path failed, trying images API:", chatErr?.message || chatErr);
-					parts = await generateViaImagesApi(target as RouterConfig, model, params.prompt, signal, session?.headers, size);
+				if (codex) {
+					parts = await generateViaCodexImages(session!, params.prompt, signal, session!.headers);
+				} else {
+					try {
+						parts = await generateViaChat(target as RouterConfig, model, params.prompt, signal, session?.headers, size);
+					} catch (chatErr: any) {
+						if (signal?.aborted) throw chatErr;
+						console.error("[pi-images] chat/modality path failed, trying images API:", chatErr?.message || chatErr);
+						parts = await generateViaImagesApi(target as RouterConfig, model, params.prompt, signal, session?.headers, size);
+					}
 				}
 			} catch (err: any) {
 				console.error("[pi-images] Image generation failed:", err);
@@ -614,7 +729,8 @@ export default function (pi: ExtensionAPI) {
 		label: "Edit Image",
 		description:
 			"Edit existing image(s) based on a text instruction using an image-editing " +
-			"model (via 9router). Provide 1-4 image file paths (absolute, or relative " +
+			"model (9router, or the provider of the configured image model). Provide " +
+			"1-4 image file paths (absolute, or relative " +
 			"to the current working directory) and describe the change, e.g. 'make the " +
 			"sky sunset orange' or 'remove the person on the left'. Use for edits to " +
 			"generated or uploaded images; use generate_image for purely new images. " +
@@ -656,6 +772,7 @@ export default function (pi: ExtensionAPI) {
 			}
 
 			const model = is9router ? await resolveImageModel(config) : session!.modelId;
+			const codex = !is9router && CODEX_APIS.has(session!.api);
 			if (!model) {
 				return {
 					content: [{ type: "text", text: "Error: no image-generation model available on 9router." }],
@@ -685,10 +802,14 @@ export default function (pi: ExtensionAPI) {
 
 			let parts_out: OutputPart[];
 			try {
-				const target = is9router
-					? { ...config, baseUrl: `${config.baseUrl.replace(/\/+$/, "")}/v1` }
-					: { baseUrl: session!.baseUrl, apiKey: session!.apiKey };
-				parts_out = await generateViaChat(target as RouterConfig, model, parts, signal, session?.headers);
+				if (codex) {
+					parts_out = await generateViaCodexImages(session!, parts, signal, session!.headers);
+				} else {
+					const target = is9router
+						? { ...config, baseUrl: `${config.baseUrl.replace(/\/+$/, "")}/v1` }
+						: { baseUrl: session!.baseUrl, apiKey: session!.apiKey };
+					parts_out = await generateViaChat(target as RouterConfig, model, parts, signal, session?.headers);
+				}
 			} catch (err: any) {
 				if (signal?.aborted) throw err;
 				console.error("[pi-images] Image edit failed:", err);
