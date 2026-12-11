@@ -643,6 +643,14 @@ export class MonitorRpcClient {
         return;
       }
 
+      // A response whose request already settled (abort/compact timeouts) is
+      // not an event: forwarding it only produces "unhandled RPC event type:
+      // response" warnings in the session log.
+      if (data.type === 'response') {
+        log.rpc.debug(`Ignoring response for a settled request (${data.id ?? 'no id'})`);
+        return;
+      }
+
       // Otherwise it's an event
       for (const listener of this.eventListeners) {
         try {

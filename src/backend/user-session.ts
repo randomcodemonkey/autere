@@ -617,10 +617,31 @@ export class UserSession {
    * ponytail: re-send is text-only; queued images would lose attachments
    * (same ceiling as cancelPending). Round-trip images if that matters.
    */
-  async abortAndRequeue(): Promise<void> {
+  async abortAndRequeue(forceAfterMs = 8000): Promise<boolean> {
     const texts = await this.clearQueueSalvage();
-    await this.rpc.abort();
+    // pi answers `abort` only between provider calls: a hung stream or a stuck
+    // summarization request blocks its whole RPC loop for minutes (observed:
+    // the abort response arrived 4 min late, long after autere gave up), so a
+    // plain await leaves the user with a session that "cannot be aborted".
+    const aborted = await Promise.race([
+      this.rpc.abort().then(() => true, () => false),
+      new Promise<boolean>((resolve) => setTimeout(() => resolve(false), forceAfterMs)),
+    ]);
+    // Park first: these texts were cleared from pi's queue, so they must stay
+    // visible in the chat either way (park() re-adds them there).
     this.park(texts);
+    if (aborted) return false;
+    const st = this.state.sessionState;
+    log.userSession.forSession(st.sessionId).warn(
+      `abort not answered within ${forceAfterMs}ms - pi is blocked in a provider call, stopping the process`);
+    // Cold stop: everything already streamed is in the session file, and the
+    // next prompt respawns pi from it (getOrCreate sees !isRunning).
+    st.isStreaming = false;
+    st.compacting = false;
+    this.pushSystemNotice('pi did not answer the abort (its provider call is hung) - the process was stopped. Send a message to resume.');
+    this.broadcast({ type: 'status', data: { ...st } });
+    await this.stop();
+    return true;
   }
 
   /**
