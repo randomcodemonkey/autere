@@ -21,6 +21,8 @@ export const API = {
     status: `${P}/auth/status`,
     changePassword: `${P}/auth/change-password`,
     theme: `${P}/auth/theme`,
+    /** POST {user} starts an admin impersonation, DELETE stops it */
+    impersonate: `${P}/auth/impersonate`,
   },
 
   tokens: {

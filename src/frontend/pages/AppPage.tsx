@@ -93,6 +93,8 @@ interface AppPageProps {
   authenticated: boolean;
   username: string | null;
   userRole: string | null;
+  /** Active admin impersonation (original admin -> current target) */
+  impersonating?: { admin: string; target: string } | null;
   logout: () => Promise<void>;
   sseConnected: boolean;
   pageHandlerRef: React.MutableRefObject<(msg: SSEMessage) => void>;
@@ -114,6 +116,7 @@ export function AppPage({
   authenticated,
   username,
   userRole,
+  impersonating,
   logout,
   sseConnected,
   pageHandlerRef,
@@ -515,6 +518,7 @@ export function AppPage({
         issueBadge={issues.filter((i) => !i.acknowledged).length}
         persona={sessionState.persona}
         onPersonaChange={handlePersonaChange}
+        impersonating={impersonating}
       />
 
       <main className="chrome-main">
@@ -609,7 +613,7 @@ export function AppPage({
           )}
           {activeView === 'users' && (
             <ErrorBoundary key="v-users" name="Users">
-              <UsersCard username={username} />
+              <UsersCard username={username} impersonating={!!impersonating} />
             </ErrorBoundary>
           )}
           {activeView === 'user' && (

@@ -130,3 +130,17 @@ describe('UsersCard', () => {
     cy.get('.users-row').contains('admin').parents('.users-row').find('.btn-danger').should('be.disabled');
   });
 });
+describe('UsersCard impersonation', () => {
+  it('offers impersonation for other users only (never yourself)', () => {
+    cy.stub(window, 'fetch').callsFake(stubFetch(USERS).fetch);
+    cy.mount(<UsersCard username="admin" />);
+    cy.get('.users-row').eq(0).find('.users-impersonate').should('not.exist');
+    cy.get('.users-row').eq(1).find('.users-impersonate').should('contain', 'Impersonate');
+  });
+
+  it('hides impersonation while an impersonation is active', () => {
+    cy.stub(window, 'fetch').callsFake(stubFetch(USERS).fetch);
+    cy.mount(<UsersCard username="admin" impersonating />);
+    cy.get('.users-impersonate').should('not.exist');
+  });
+});

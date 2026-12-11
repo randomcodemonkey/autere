@@ -366,3 +366,30 @@ describe('Header session tab delete', () => {
     });
   });
 });
+
+describe('Header impersonation', () => {
+  it('shows no warning pill without an active impersonation', () => {
+    mount();
+    cy.get('[data-testid="impersonation-badge"]').should('not.exist');
+  });
+
+  it('names the target on a warning pill next to the status badge', () => {
+    mount({ impersonating: { admin: 'admin', target: 'bob' } });
+    cy.get('.chrome-actions .status-badge').first().should('contain', 'Idle');
+    cy.get('[data-testid="impersonation-badge"]')
+      .should('contain', 'Impersonating bob')
+      .and('have.class', 'impersonation-badge');
+  });
+
+  it('opens a modal with the original and current user plus a stop action', () => {
+    mount({ impersonating: { admin: 'admin', target: 'bob' } });
+    cy.get('.modal-overlay.open').should('not.exist');
+    cy.get('[data-testid="impersonation-badge"]').click();
+    cy.get('.modal-overlay.open .modal-impersonation').should('be.visible');
+    cy.get('.modal-overlay.open .detail-row').eq(0).should('contain', 'Original user').and('contain', 'admin');
+    cy.get('.modal-overlay.open .detail-row').eq(1).should('contain', 'Current user').and('contain', 'bob');
+    cy.get('.modal-overlay.open .btn-warning').should('contain', 'Stop impersonating');
+    cy.get('.modal-overlay.open .modal-close').click();
+    cy.get('.modal-overlay.open').should('not.exist');
+  });
+});

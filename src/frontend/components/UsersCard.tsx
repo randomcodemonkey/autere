@@ -4,6 +4,7 @@ import { API } from '../api-paths';
 import type { ManagedUser, AllowedDir, DirAccess } from '../types';
 import { DataTable } from './DataTable';
 import { apiJSON, apiSend } from '../api';
+import { url } from '../base-path';
 
 const ROLES: ManagedUser['role'][] = ['chat', 'control', 'admin'];
 
@@ -193,7 +194,7 @@ const UserForm: React.FC<UserFormProps> = ({ initial, selfUsername, onSave, onCl
   );
 };
 
-export const UsersCard: React.FC<{ username: string | null }> = ({ username }) => {
+export const UsersCard: React.FC<{ username: string | null; impersonating?: boolean }> = ({ username, impersonating = false }) => {
   const [users, setUsers] = useState<ManagedUser[] | null>(null);
   const [editing, setEditing] = useState<ManagedUser | null>(null);
   const [creating, setCreating] = useState(false);
@@ -228,6 +229,17 @@ export const UsersCard: React.FC<{ username: string | null }> = ({ username }) =
       setError(err.message || 'Failed to delete user');
     }
   }, [reload]);
+
+  const impersonate = useCallback(async (name: string) => {
+    if (!confirm(`Impersonate "${name}"? You will see and act as that user until you stop.`)) return;
+    try {
+      await apiSend(API.auth.impersonate, 'POST', { user: name });
+      // Everything on screen belongs to the other user now: full reload.
+      window.location.assign(url('/'));
+    } catch (err: any) {
+      setError(err.message || 'Failed to start impersonation');
+    }
+  }, []);
 
   return (
     <div className="card users-card">
@@ -268,6 +280,15 @@ export const UsersCard: React.FC<{ username: string | null }> = ({ username }) =
                 {u.mountDockerSocket && <span className="users-flag" title="May mount the host docker.sock in sandboxes">DOCKER</span>}
               </td>
               <td data-label="Actions" className="data-table-actions">
+                {!impersonating && u.username !== username && (
+                  <button
+                    className="btn btn users-impersonate"
+                    title={`Act as ${u.username}`}
+                    onClick={() => impersonate(u.username)}
+                  >
+                    Impersonate
+                  </button>
+                )}
                 <button className="btn btn" onClick={() => setEditing(u)}>Edit</button>
                 <button
                   className="btn btn-danger btn"

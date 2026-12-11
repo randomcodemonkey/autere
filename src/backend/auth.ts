@@ -50,6 +50,28 @@ const ROLE_LEVEL: Record<Role, number> = { chat: 1, control: 2, admin: 3 };
 
 let authTokens: Map<string, TokenEntry> = new Map();
 let authEnabled = true;
+
+// ── Impersonation (admin -> another user) ──
+//
+// Grants live in memory only: a backend restart ends every impersonation, and
+// a grant is bound to the admin's own login token, so logging out, a password
+// change, token revocation or a demotion ends it on the next request. The
+// cookie value is a server-generated random token and entries are created
+// exclusively by createImpersonation(), which requires an admin.
+
+interface ImpersonationEntry {
+  admin: string;
+  target: string;
+  /** Admin's login token key (cookie/bearer value or `oidc:<user>`) */
+  adminToken: string;
+  /** Non-secret id used as the per-token state key (last-session pointers) */
+  id: string;
+  expiry: number;
+}
+
+const IMPERSONATION_COOKIE = 'autere-impersonate';
+export const IMPERSONATION_MAX_MS = 8 * 60 * 60 * 1000;
+const impersonations = new Map<string, ImpersonationEntry>();
 let authPassword = '';
 /** Token file has been read — minting before that would persist a half-empty map. */
 let tokensLoaded = false;
@@ -138,23 +160,103 @@ export function saveAuthTokens() {
 
 // ── Token lookup ──
 
-function findValidToken(req: IncomingMessage): TokenEntry | null {
+function tokenIdentity(req: IncomingMessage): { entry: TokenEntry; tokenKey: string } | null {
   const now = Date.now();
   // Check cookie
   const cookies = parseCookies(req.headers.cookie || '');
   const cookieToken = cookies['autere-token'];
   if (cookieToken) {
     const entry = authTokens.get(cookieToken);
-    if (entry && entry.expiry > now) return entry;
+    if (entry && entry.expiry > now) return { entry, tokenKey: cookieToken };
   }
   // Check Authorization header
   const auth = req.headers.authorization;
   if (auth?.startsWith('Bearer ')) {
     const token = auth.slice(7);
     const entry = authTokens.get(token);
-    if (entry && entry.expiry > now) return entry;
+    if (entry && entry.expiry > now) return { entry, tokenKey: token };
   }
   return null;
+}
+
+function findValidToken(req: IncomingMessage): TokenEntry | null {
+  return tokenIdentity(req)?.entry ?? null;
+}
+
+/** The caller's own identity — impersonation never affects this. */
+function realIdentity(req: IncomingMessage): { user: string; tokenKey: string } | null {
+  if (!authEnabled) return { user: 'admin', tokenKey: 'noauth' };
+  const oidc = oidcAuth.get(req);
+  if (oidc) return { user: oidc.user, tokenKey: oidc.tokenKey };
+  const found = tokenIdentity(req);
+  return found ? { user: found.entry.user, tokenKey: found.tokenKey } : null;
+}
+
+/** The active impersonation grant of this request, or null. Re-validated on
+ *  every call: a grant is worthless without the admin's own live session and
+ *  admin role. */
+function impersonationOf(req: IncomingMessage): ImpersonationEntry | null {
+  if (!authEnabled) return null;
+  const token = parseCookies(req.headers.cookie || '')[IMPERSONATION_COOKIE];
+  if (!token) return null;
+  const entry = impersonations.get(token);
+  if (!entry) return null;
+  if (entry.expiry <= Date.now() || !registryHasUser(entry.target)) {
+    impersonations.delete(token);
+    return null;
+  }
+  const ident = realIdentity(req);
+  // A request that merely carries the cookie (logged out, another user) is
+  // ignored — never let it destroy the admin's grant.
+  if (!ident || ident.user !== entry.admin || ident.tokenKey !== entry.adminToken) return null;
+  if (!hasRole(ident.user, 'admin')) {
+    impersonations.delete(token);
+    return null;
+  }
+  return entry;
+}
+
+/** `{ admin, target }` while this request is impersonating, else null. */
+export function getImpersonation(req: IncomingMessage): { admin: string; target: string } | null {
+  const entry = impersonationOf(req);
+  return entry ? { admin: entry.admin, target: entry.target } : null;
+}
+
+/** Create an impersonation grant for `target`. Admin only — checked here, not
+ *  just by the route role (which is the resolved, possibly impersonated user).
+ *  Returns the cookie token or an error. */
+export function createImpersonation(
+  req: IncomingMessage, target: unknown,
+): { token: string; admin: string; target: string } | { error: string; status: number } {
+  if (!authEnabled) return { error: 'Impersonation requires authentication', status: 400 };
+  if (impersonationOf(req)) return { error: 'Already impersonating; stop it first', status: 409 };
+  const ident = realIdentity(req);
+  if (!ident) return { error: 'Unauthorized', status: 401 };
+  if (!hasRole(ident.user, 'admin')) return { error: 'Requires admin role', status: 403 };
+  const name = typeof target === 'string' ? target.trim() : '';
+  if (!name) return { error: 'User is required', status: 400 };
+  if (!registryHasUser(name)) return { error: 'User not found', status: 404 };
+  if (name === ident.user) return { error: 'Cannot impersonate yourself', status: 400 };
+  const now = Date.now();
+  for (const [token, entry] of impersonations) if (entry.expiry <= now) impersonations.delete(token);
+  const token = generateToken();
+  impersonations.set(token, {
+    admin: ident.user, target: name, adminToken: ident.tokenKey,
+    id: randomUUID(), expiry: now + IMPERSONATION_MAX_MS,
+  });
+  log.auth.info(`"${ident.user}" started impersonating "${name}"`);
+  return { token, admin: ident.user, target: name };
+}
+
+/** Drop the caller's impersonation grant (if any). Safe for any role: it can
+ *  only reduce privileges. */
+export function stopImpersonation(req: IncomingMessage): boolean {
+  const token = parseCookies(req.headers.cookie || '')[IMPERSONATION_COOKIE];
+  if (!token) return false;
+  const entry = impersonations.get(token);
+  const had = impersonations.delete(token);
+  if (had && entry) log.auth.info(`"${entry.admin}" stopped impersonating "${entry.target}"`);
+  return had;
 }
 
 // ── Auth checking ──
@@ -214,19 +316,23 @@ export function isOidcAuthenticated(req: IncomingMessage): boolean {
 /** Get the auth token from the request, or null */
 export function getTokenFromRequest(req: IncomingMessage): string | null {
   if (!authEnabled) return 'noauth'; // single session when auth is disabled
+  // Impersonated requests get their own non-secret per-token key: last-session
+  // pointers are stored inside the TARGET's pi env, so the admin's real token
+  // must never appear there.
+  const imp = impersonationOf(req);
+  if (imp) return `impersonation:${imp.id}`;
   const oidc = oidcAuth.get(req);
   if (oidc) return oidc.tokenKey;
-  const cookies = parseCookies(req.headers.cookie || '');
-  const cookieToken = cookies['autere-token'];
-  if (cookieToken && findValidToken(req)) return cookieToken;
-  const auth = req.headers.authorization;
-  if (auth?.startsWith('Bearer ') && findValidToken(req)) return auth.slice(7);
-  return null;
+  return tokenIdentity(req)?.tokenKey ?? null;
 }
 
-/** Get the authenticated user from the request, or null */
+/** Get the authenticated user from the request, or null. While an
+ *  impersonation is active this is the TARGET user — every route, role check
+ *  and per-user store then behaves exactly as it would for that user. */
 export function getUser(req: IncomingMessage): string | null {
   if (!authEnabled) return 'admin'; // default user when auth is disabled
+  const imp = impersonationOf(req);
+  if (imp) return imp.target;
   const oidc = oidcAuth.get(req);
   if (oidc) return oidc.user;
   const entry = findValidToken(req);

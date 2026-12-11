@@ -11,7 +11,7 @@ import type { SSEMessage } from './types';
 
 function App() {
   // Auth
-  const { authenticated, loginError, userRole, username, mustChangePassword, checkAuthStatus, login, logout } = useAuth();
+  const { authenticated, loginError, userRole, username, mustChangePassword, impersonating, checkAuthStatus, login, logout } = useAuth();
   const [authChecked, setAuthChecked] = useState(false);
   const [restarting, setRestarting] = useState(false);
 
@@ -109,6 +109,7 @@ function App() {
             authenticated={authenticated}
             username={username}
             userRole={userRole}
+            impersonating={impersonating}
             logout={logout}
             sseConnected={sseConnected}
             pageHandlerRef={pageHandlerRef}

@@ -157,7 +157,15 @@ src/backend/
                         # Optional OIDC JWT bearer validation (oidc.ts): the
                         # token is validated once per request in the dispatcher
                         # (authenticateOidc) and cached per-request so the rest
-                        # of the auth surface stays synchronous
+                        # of the auth surface stays synchronous.
+                        # Admin impersonation (Users view -> Impersonate, or
+                        # POST /auth/impersonate): an in-memory grant bound to
+                        # the admin's login token resolves getUser() to the
+                        # target user, so every route/role check and per-user
+                        # store behaves as that user. Memory-only, 8h, admin
+                        # re-checked per request; DELETE /auth/impersonate
+                        # stops it. Self-check: auth-impersonation.check.ts
+                        # (a non-admin can never start one).
   cors.ts               # Browser CORS policy: same-host origins plus the
                         # AUTERE_CORS_ORIGINS allowlist (`*` = any).
                         # AUTERE_CORS_CREDENTIALS=true lets a listed origin

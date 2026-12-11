@@ -10,6 +10,8 @@ export function useAuth() {
   const [userRole, setUserRole] = useState<string | null>(null);
   const [username, setUsername] = useState<string | null>(null);
   const [mustChangePassword, setMustChangePassword] = useState(false);
+  /** Active admin impersonation: the original admin and the current target */
+  const [impersonating, setImpersonating] = useState<{ admin: string; target: string } | null>(null);
 
   const checkAuthStatus = useCallback(async (): Promise<boolean> => {
     try {
@@ -20,6 +22,7 @@ export function useAuth() {
         setUserRole(null);
         setUsername(null);
         setMustChangePassword(false);
+        setImpersonating(null);
         return false;
       }
       setAuthEnabled(data.authEnabled);
@@ -27,7 +30,8 @@ export function useAuth() {
       setUserRole(data.role || null);
       setUsername(data.user || null);
       setMustChangePassword(!!data.mustChangePassword);
-      applyTheme(data.data.theme); // per-user theme, persisted server-side
+      setImpersonating(data.impersonating || null);
+      applyTheme(data.theme); // per-user theme, persisted server-side
       return true;
     } catch {
       return false;
@@ -72,5 +76,5 @@ export function useAuth() {
     setAuthenticated(false);
   }, []);
 
-  return { authenticated, authEnabled, loginError, userRole, username, mustChangePassword, checkAuthStatus, login, logout };
+  return { authenticated, authEnabled, loginError, userRole, username, mustChangePassword, impersonating, checkAuthStatus, login, logout };
 }

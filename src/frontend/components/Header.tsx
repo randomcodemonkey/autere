@@ -1,7 +1,8 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { url } from '../base-path';
 import { API } from '../../shared/api-paths';
 import { PersonaMenu } from './Personas';
+import { Modal } from './Modal';
 import { SESSION_TAB_LIMIT_DEFAULT, SESSION_TAB_LIMIT_MAX, SESSION_TAB_LIMIT_MIN } from '../../shared/settings';
 import type { SessionInfo } from '../types';
 import { apiJSON, apiSend } from '../api';
@@ -51,6 +52,8 @@ interface HeaderProps {
   /** Persona bound to the active session (header menu) */
   persona?: { id: string; name: string } | null;
   onPersonaChange?: (persona: { id: string; name: string } | null) => void;
+  /** Active admin impersonation — shows the warning pill + stop modal */
+  impersonating?: { admin: string; target: string } | null;
 }
 
 const shortName = (name: string) => (name.length > 64 ? name.slice(0, 62) + '…' : name);
@@ -74,7 +77,26 @@ export const Header: React.FC<HeaderProps> = ({
   issueBadge = 0,
   persona,
   onPersonaChange,
+  impersonating,
 }) => {
+  const [showImpersonation, setShowImpersonation] = useState(false);
+  const [stoppingImpersonation, setStoppingImpersonation] = useState(false);
+  const [impersonationError, setImpersonationError] = useState('');
+
+  const stopImpersonation = async () => {
+    setStoppingImpersonation(true);
+    setImpersonationError('');
+    try {
+      await apiSend(API.auth.impersonate, 'DELETE');
+      // Every view, session list and setting belongs to another user now —
+      // start over from the root so nothing from the target stays on screen.
+      window.location.assign(url('/'));
+    } catch (err: any) {
+      setImpersonationError(err?.message || 'Failed to stop impersonation');
+      setStoppingImpersonation(false);
+    }
+  };
+
   // Full UUID for unnamed sessions — CSS (ellipsis) does the truncation
   const displayName = sessionName
     ? shortName(sessionName)
@@ -195,6 +217,18 @@ export const Header: React.FC<HeaderProps> = ({
               <span className={`connection-dot dot-${dotClass}`} />
               {statusText}
             </button>
+            {impersonating && (
+              <button
+                type="button"
+                className="status-badge status-badge--action impersonation-badge"
+                onClick={() => { setImpersonationError(''); setShowImpersonation(true); }}
+                aria-label={`Impersonating ${impersonating.target}`}
+                data-testid="impersonation-badge"
+              >
+                <i className="fa-solid fa-triangle-exclamation" aria-hidden="true" />
+                Impersonating {impersonating.target}
+              </button>
+            )}
             <div className="dropdown">
               <button
                 className="chrome-action dropdown-toggle view-menu-toggle"
@@ -312,6 +346,39 @@ export const Header: React.FC<HeaderProps> = ({
       </div>
 
       <div className="chrome-scrim" data-chrome-close />
+
+      {impersonating && (
+        <Modal open={showImpersonation} onClose={() => { if (!stoppingImpersonation) setShowImpersonation(false); }} className="modal-impersonation">
+          <div className="modal-header">
+            <h3>Impersonation active</h3>
+            <button className="modal-close" onClick={() => setShowImpersonation(false)} disabled={stoppingImpersonation}>
+              <i className="fa-solid fa-xmark" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="modal-body">
+            <div className="alert warning">
+              You are acting as <strong>{impersonating.target}</strong>. Everything you see and change belongs to that user.
+            </div>
+            <div className="detail-row">
+              <span className="detail-key">Original user</span>
+              <span className="detail-val">{impersonating.admin}</span>
+            </div>
+            <div className="detail-row">
+              <span className="detail-key">Current user</span>
+              <span className="detail-val">{impersonating.target}</span>
+            </div>
+            {impersonationError && <div className="login-error visible">{impersonationError}</div>}
+            <div className="btn-group">
+              <button type="button" className="btn btn-warning" onClick={stopImpersonation} disabled={stoppingImpersonation}>
+                {stoppingImpersonation ? 'Stopping…' : 'Stop impersonating'}
+              </button>
+              <button type="button" className="btn" onClick={() => setShowImpersonation(false)} disabled={stoppingImpersonation}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
     </>
   );
 };

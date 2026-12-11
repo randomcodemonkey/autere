@@ -30,7 +30,7 @@ import { MIN_QUERY, SEARCH_LIMIT, searchEntries } from './session-search.js';
 
 /** Above this the search reads the tail window instead of the whole session file. */
 const SEARCH_MAX_BYTES = 32 * 1024 * 1024;
-import { getUser, getUserRole, hasRole, verifyCredentials, checkAuth, requireAuth, authenticateOidc, isOidcAuthenticated, generateToken, addAuthToken, removeAuthToken, removeUserTokens, saveAuthTokens, getAuthEnabled, getAuthTokenExpiry, getTokenFromRequest, setLastSession, getLastSession, isRegisteredUser, userMustChangePassword, listApiTokens, createApiToken, deleteApiToken } from './auth.js';
+import { getUser, getUserRole, hasRole, verifyCredentials, checkAuth, requireAuth, authenticateOidc, isOidcAuthenticated, generateToken, addAuthToken, removeAuthToken, removeUserTokens, saveAuthTokens, getAuthEnabled, getAuthTokenExpiry, getTokenFromRequest, setLastSession, getLastSession, isRegisteredUser, userMustChangePassword, listApiTokens, createApiToken, deleteApiToken, getImpersonation, createImpersonation, stopImpersonation, IMPERSONATION_MAX_MS } from './auth.js';
 import { getClientSession, setClientSession, registerClient, broadcastToUser, viewedSessions, hubUsers } from './client-hub.js';
 import { listUsers, createUser, updateUser, deleteUser, changeOwnPassword, getUserMountDockerSocket, getUserTheme, setUserTheme } from './users.js';
 import { withDedupSections, withJanitorSections } from './extension-handlers.js';
@@ -587,6 +587,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     role: 'chat', tag: 'Auth', summary: 'Log out; invalidates the session cookie',
     handler: async (c) => {
       const cookies = parseCookies(c.req.headers.cookie || '');
+      stopImpersonation(c.req);
       if (cookies['autere-token']) {
         removeAuthToken(cookies['autere-token']);
         saveAuthTokens();
@@ -594,7 +595,10 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       const basePath = detectBasePath(c.req) || detectBasePathFromURL(c.req.url || '/');
       c.res.writeHead(200, {
         'Content-Type': 'application/json',
-        'Set-Cookie': `autere-token=; Path=${basePath || '/'}; HttpOnly; SameSite=Strict; Max-Age=0`,
+        'Set-Cookie': [
+          `autere-token=; Path=${basePath || '/'}; HttpOnly; SameSite=Strict; Max-Age=0`,
+          `autere-impersonate=; Path=${basePath || '/'}; HttpOnly; SameSite=Strict; Max-Age=0`,
+        ],
       });
       c.res.end(JSON.stringify({ success: true }));
     },
@@ -612,10 +616,52 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
           authenticated: checkAuth(c.req),
           user,
           role: user ? getUserRole(user) : null,
-          mustChangePassword: user && getAuthEnabled() && !isOidcAuthenticated(c.req) ? userMustChangePassword(user) : false,
+          // Present only while this browser holds a live impersonation grant;
+          // the UI shows both names and offers to stop.
+          impersonating: getImpersonation(c.req),
+          mustChangePassword: user && getAuthEnabled() && !isOidcAuthenticated(c.req) && !getImpersonation(c.req) ? userMustChangePassword(user) : false,
           theme: user ? getUserTheme(user) : null,
         },
       });
+    },
+  });
+
+  // ── Impersonation (admin -> another user) ──
+  // Dangerous by design: the admin sees and changes everything as the target.
+  // Authorisation is enforced in createImpersonation() against the caller's
+  // REAL identity (the route role applies to the resolved user, which may
+  // already be a target). Grants are in memory and bound to the admin's own
+  // login token (see auth.ts), so they never outlive it.
+  route({
+    method: 'POST', path: API.auth.impersonate, template: `${API_PREFIX}/auth/impersonate`,
+    role: 'admin', tag: 'Auth', summary: 'Start impersonating another user (admin only; body: user)',
+    handler: async (c) => {
+      const body = await readBody(c.req);
+      const result = createImpersonation(c.req, body?.user);
+      if ('error' in result) {
+        sendJSON(c.res, { success: false, error: result.error }, result.status);
+        return;
+      }
+      const basePath = detectBasePath(c.req) || detectBasePathFromURL(c.req.url || '/');
+      c.res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': `autere-impersonate=${result.token}; Path=${basePath || '/'}; HttpOnly; SameSite=Strict; Max-Age=${Math.floor(IMPERSONATION_MAX_MS / 1000)}${isHttps(c.req) ? '; Secure' : ''}`,
+      });
+      c.res.end(JSON.stringify({ success: true, data: { admin: result.admin, target: result.target } }));
+    },
+  });
+
+  route({
+    method: 'DELETE', path: API.auth.impersonate, template: `${API_PREFIX}/auth/impersonate`,
+    role: 'chat', tag: 'Auth', summary: 'Stop impersonating; returns to the original user',
+    handler: async (c) => {
+      stopImpersonation(c.req);
+      const basePath = detectBasePath(c.req) || detectBasePathFromURL(c.req.url || '/');
+      c.res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Set-Cookie': `autere-impersonate=; Path=${basePath || '/'}; HttpOnly; SameSite=Strict; Max-Age=0`,
+      });
+      c.res.end(JSON.stringify({ success: true }));
     },
   });
 
@@ -646,6 +692,11 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     method: 'POST', path: API.auth.changePassword, template: `${API_PREFIX}/auth/change-password`,
     role: 'chat', tag: 'Auth', summary: 'Change the caller password',
     handler: async (c) => {
+      // Credential changes must never happen on someone else's behalf.
+      if (getImpersonation(c.req)) {
+        sendJSON(c.res, { success: false, error: 'Not allowed while impersonating; stop impersonation first' }, 403);
+        return;
+      }
       const { oldPassword, newPassword } = await readBody(c.req);
       const err = await changeOwnPassword(c.user, String(oldPassword ?? ''), String(newPassword ?? ''));
       if (err) { sendJSON(c.res, { success: false, error: err }, 400); return; }
@@ -3224,8 +3275,9 @@ ${text.trim()}`).catch((err) => settle(err as Error));
       // ── Forced password change: block everything but logout and
       // change-password until the user picks a new password (first login /
       // admin reset). OIDC identities have no autere password to change —
-      // the IdP already proved who they are. ──
-      if (getAuthEnabled() && !isOidcAuthenticated(req) && userMustChangePassword(user)) {
+      // the IdP already proved who they are. An impersonating admin is never
+      // asked to rotate the target's password. ──
+      if (getAuthEnabled() && !isOidcAuthenticated(req) && userMustChangePassword(user) && !getImpersonation(req)) {
         const path = url.pathname;
         const isChange = req.method === 'POST' && path === API.auth.changePassword;
         const isLogout = req.method === 'POST' && path === API.auth.logout;

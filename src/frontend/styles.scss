@@ -135,6 +135,14 @@ html, body {
 // On the status page itself the pill is the current page: a touch brighter.
 .status-badge[aria-current='page'] { filter: brightness(1.25); }
 
+// Impersonation warning: sits next to the status pill while an admin acts as
+// another user. Uses aurora's action-pill metrics and gold warning colours.
+.impersonation-badge {
+  background: var(--c-gold-bg-3);
+  border-color: var(--c-gold-border);
+  color: var(--c-warning);
+}
+
 // Context title: the session's own way back to chat.
 .chrome-context-title-link {
   display: block;
