@@ -1117,8 +1117,9 @@ export async function getUserSettingsSchema(user: string, imageModelOptions: { v
   if (isPiImagesInstalled()) {
     // 9router is discoverable (capabilities.imageOutput over /v1/models);
     // any other provider is not — the user types the model id instead.
+    // pi-images resolves a typed id against pi's catalog by bare id or
+    // "provider/id", so any provider with auth can serve image generation.
     const is9router = isNineRouterEnabled();
-    const provider = is9router ? '9router' : getDefaultProvider();
     sections.push({
       id: 'images',
       label: 'Images',
@@ -1136,7 +1137,7 @@ export async function getUserSettingsSchema(user: string, imageModelOptions: { v
           key: 'imageModel',
           label: 'Image Model',
           type: 'text' as const,
-          description: `Model id used for image generation (provider "${provider}" — no discovery available). Must match a model the provider offers; image generation fails without it.`,
+          description: 'Model id used for image generation: "provider/model-id" picks that provider (any provider in pi\'s model catalog, not just the default one), a bare "model-id" searches all providers. The model must use the openai-completions API and have credentials configured. There is no model discovery here, so a wrong id only fails at generation time.',
         },
         // Per-model sizes need 9router's model ids; elsewhere the model is a
         // single hand-typed id and the size would have nowhere to attach.
