@@ -243,6 +243,11 @@ src/backend/
                         # thinking levels → pi's modelThinkingLevels, per-model
                         # reserve % → pi-token-reserve config, compaction
                         # summary prompt → pi-compaction-prompt config)
+  model-defs.ts         # Settings → Models custom models (models.json
+                        # providers.<p>.models) and per-model edits (same file's
+                        # modelOverrides), plus the vision forcing that also
+                        # writes overrides; merges, never replaces the file
+                        # (check: model-defs.check.ts)
   notifications.ts      # Web Push: one-time VAPID keys (~/.autere/vapid-keys.json),
                         # per-user push-subscriptions.json, sendNotification(user,
                         # kind, {title, body, path}) for five kinds (explicit /

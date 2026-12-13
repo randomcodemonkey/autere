@@ -85,6 +85,7 @@ function piVersion(): string {
   return piVersionCache;
 }
 import { getHistoryLimit } from './user-settings.js';
+import { sanitizeModelDefs } from './model-defs.js';
 import { getMcpServers, setMcpServer, deleteMcpServer } from './mcp-config.js';
 import { extensionsState } from './state.js';
 import { enrichExtensionsFor, invalidateExtensionEnrichment } from './extensions.js';
@@ -2361,9 +2362,12 @@ ${text.trim()}`).catch((err) => settle(err as Error));
     role: 'chat', tag: 'Settings', summary: 'Reload available models from pi, limited to the AUTERE_PROVIDER list (body: nothing)',
     handler: async (c) => {
       // Full pi catalog (unscoped) — the table's enabled checkboxes are the
-      // single source of truth for the enabledModels list
+      // single source of truth for the enabledModels list. The detail fields
+      // let the model edit dialog show pi's current values as placeholders.
       const toEntries = (models: any[]) => filterAllowedProviders(models.map((m: any) => ({
         provider: m.provider, id: m.id, name: m.name || m.id, thinkingLevel: m.thinkingLevel,
+        contextWindow: m.contextWindow, maxTokens: m.maxTokens, reasoning: m.reasoning,
+        costInput: m.cost?.input, costOutput: m.cost?.output,
       })));
       const running = pm.runningForUser(c.user);
       if (running) {
@@ -2522,6 +2526,13 @@ ${text.trim()}`).catch((err) => settle(err as Error));
           return;
         }
         const prev = getAllUserSettings(c.user);
+        // Custom models / per-model overrides are written into pi's models.json;
+        // validate before saving so the save never stores something pi rejects.
+        const modelDefs = sanitizeModelDefs(settings.customModels, settings.modelOverrides, getAllowedProviders());
+        if (modelDefs.errors.length > 0) {
+          sendJSON(c.res, { success: false, error: modelDefs.errors[0] }, 400);
+          return;
+        }
         // Bundled extras (local: entries) are linked/unlinked per env — an
         // admin-only capability (pi-ext-extra is server-owned content).
         const hasLocal = Array.isArray(settings.packages) && (settings.packages as unknown[]).some(startsWithLocal);

@@ -8,6 +8,9 @@ import { NotificationsSection } from './NotificationsSection';
 import { Modal } from './Modal';
 import { API } from '../api-paths';
 import { SESSION_TAB_LIMIT_DEFAULT, SESSION_TAB_LIMIT_MAX, SESSION_TAB_LIMIT_MIN } from '../../shared/settings';
+import type { CustomModel, ModelFields, ModelOverride } from '../../shared/settings';
+import { ModelDefModal } from './ModelDefModal';
+import type { ModelFormResult } from './ModelDefModal';
 import type { SettingSection, SettingField } from '../types';
 import { apiJSON, apiSend, apiBody, JSON_HEADERS } from '../api';
 
@@ -407,19 +410,40 @@ const FolderIgnoreAdd: React.FC<{ onAdd: (path: string) => void; items: FolderIg
 const ModelsSection: React.FC<{
   section?: SettingSection;
   settings: Record<string, any>;
-  catalog: { provider: string; id: string; name: string }[] | null;
+  catalog: CatalogModel[] | null;
   modelsLoading: boolean;
   modelsError: string | null;
   /** AUTERE_PROVIDER — providers a default model may come from */
   allowedProviders?: string[];
   loadCatalog(): void;
   handleChange(key: string, value: any): void;
+}> = (props) => (props.section ? <ModelsEditor {...props} section={props.section} /> : null);
+
+/** pi-reported model plus the detail fields the edit dialog edits. */
+type CatalogModel = ModelFields & { provider: string; id: string; name: string };
+
+// Hooks live in the editor (which always has a section), so the shell above can
+// skip rendering without changing hook order.
+const ModelsEditor: React.FC<{
+  section: SettingSection;
+  settings: Record<string, any>;
+  catalog: CatalogModel[] | null;
+  modelsLoading: boolean;
+  modelsError: string | null;
+  allowedProviders?: string[];
+  loadCatalog(): void;
+  handleChange(key: string, value: any): void;
 }> = ({ section, settings, catalog, modelsLoading, modelsError, allowedProviders = [], loadCatalog, handleChange }) => {
-  if (!section) return null;
+  // Add/edit dialog: 'edit' rows carry the identity to lock.
+  const [dialog, setDialog] = useState<{ mode: 'add' } | { mode: 'edit'; row: CatalogModel } | null>(null);
   const thinkingField = section.fields.find((f) => f.key === 'modelThinkingLevels');
   const visionField = section.fields.find((f) => f.key === 'visionByModel');
   const enabled: string[] = Array.isArray(settings.enabledModels) ? settings.enabledModels : [];
+  const customModels: CustomModel[] = Array.isArray(settings.customModels) ? settings.customModels : [];
+  const overrides: Record<string, ModelOverride> = settings.modelOverrides && typeof settings.modelOverrides === 'object' && !Array.isArray(settings.modelOverrides)
+    ? settings.modelOverrides : {};
   const modelKey = (m: { provider: string; id: string }) => (m.provider ? `${m.provider}/${m.id}` : m.id);
+  const customKeys = new Set(customModels.map(modelKey));
   // The default model is the first enabled model whose provider is exposed
   // (applySettingsToPiEnv writes it as defaultProvider/defaultModel). The
   // user's order decides, so any provider's model can be the default.
@@ -429,12 +453,23 @@ const ModelsSection: React.FC<{
     return slash < 0 || allowed.size === 0 || allowed.has(k.slice(0, slash).toLowerCase());
   }) || enabled[0] || null;
   const defaultName = defaultKey
-    ? (catalog || []).find((m) => modelKey(m) === defaultKey)?.name || defaultKey
+    ? [...(catalog || []), ...customModels].find((m) => modelKey(m) === defaultKey)?.name || defaultKey
     : null;
+  // A custom model only reaches pi on the next start, so it must render from
+  // the settings too, not just from the catalog.
+  const catalogKeys = new Set((catalog || []).map(modelKey));
+  const localRows: CatalogModel[] = customModels
+    .filter((m) => !catalogKeys.has(modelKey(m)))
+    .map((m) => ({ ...m, name: m.name || m.id }));
   // One order - alphabetical by name - wherever models are listed.
-  const rows = catalog
-    ? [...catalog].sort((a, b) => a.name.localeCompare(b.name))
-    : [];
+  const rows: CatalogModel[] = catalog
+    ? [...catalog, ...localRows].sort((a, b) => a.name.localeCompare(b.name))
+    : localRows;
+  // Providers offered in the add dialog: only the ones this deployment
+  // exposes (AUTERE_PROVIDER), and only those pi currently reports so the
+  // model can inherit the provider's api/baseUrl.
+  const providerOptions = [...new Set((catalog || []).map((m) => m.provider))]
+    .filter((p) => p && (allowed.size === 0 || allowed.has(p.toLowerCase())));
   /** Put a model at the head of enabledModels (enabling it if needed). */
   const setDefaultModel = (k: string) => handleChange('enabledModels', [k, ...enabled.filter((e) => e !== k)]);
   const mapVal = (fieldKey: string, k: string): any => {
@@ -451,13 +486,61 @@ const ModelsSection: React.FC<{
   const toggleEnabled = (k: string, on: boolean) => {
     handleChange('enabledModels', on ? [...enabled, k] : enabled.filter((e) => e !== k));
   };
+  const setOverride = (k: string, value?: ModelOverride) => {
+    const map = { ...overrides };
+    if (value && Object.keys(value).length > 0) map[k] = value;
+    else delete map[k];
+    handleChange('modelOverrides', map);
+  };
+  /** Save the dialog: a custom definition, or an override of a pi model. */
+  const applyDialog = (result: ModelFormResult) => {
+    const k = result.provider ? `${result.provider}/${result.id}` : result.id;
+    if (result.isCustom) {
+      handleChange('customModels', [
+        ...customModels.filter((m) => modelKey(m) !== k),
+        { provider: result.provider, id: result.id, ...result.fields },
+      ]);
+    } else {
+      setOverride(k, result.fields);
+    }
+    setDialog(null);
+  };
+  /** Remove a custom model and every per-model setting that pointed at it. */
+  const removeModel = (row: CatalogModel) => {
+    const k = modelKey(row);
+    handleChange('customModels', customModels.filter((m) => modelKey(m) !== k));
+    handleChange('enabledModels', enabled.filter((e) => e !== k));
+    for (const fieldKey of ['modelThinkingLevels', 'reserveTokensPercentByModel', 'visionByModel']) setMapEntry(fieldKey, k, '');
+    if (overrides[k]) setOverride(k, undefined);
+  };
+  /** Dialog values: the custom definition (it IS the model) or the override. */
+  const dialogValues = (row?: CatalogModel): ModelFields => {
+    if (!row) return {};
+    const k = modelKey(row);
+    if (customKeys.has(k)) {
+      const def = customModels.find((m) => modelKey(m) === k)!;
+      return {
+        name: def.name, contextWindow: def.contextWindow, maxTokens: def.maxTokens,
+        reasoning: def.reasoning, costInput: def.costInput, costOutput: def.costOutput,
+      };
+    }
+    return overrides[k] || {};
+  };
   return (
     <div className="form-section">
       <div className="form-section-head">
         <h3 className="form-section-title">{section.label}</h3>
-        <button className="btn btn-primary btn models-update-btn" type="button" disabled={modelsLoading} onClick={loadCatalog}>
-          {modelsLoading ? 'Updating models…' : 'Update available models'}
-        </button>
+        <div className="models-head-actions">
+          <button className="btn btn-primary btn models-add-btn" type="button"
+            disabled={providerOptions.length === 0}
+            title={providerOptions.length === 0 ? 'No enabled provider is known yet — update the catalog first' : 'Declare a model pi does not know'}
+            onClick={() => setDialog({ mode: 'add' })}>
+            Add model
+          </button>
+          <button className="btn btn-primary btn models-update-btn" type="button" disabled={modelsLoading} onClick={loadCatalog}>
+            {modelsLoading ? 'Updating models…' : 'Update available models'}
+          </button>
+        </div>
       </div>
       <div className="stack">
         {catalog === null && (
@@ -474,10 +557,7 @@ const ModelsSection: React.FC<{
               <strong className="models-default-name">{defaultName ?? 'none set'}</strong>
             </div>
           )}
-          {catalog !== null && (
-            rows.length === 0 ? (
-              <div className="field-hint">No models reported by pi.</div>
-            ) : (
+          {rows.length > 0 ? (
               <table className="data-table models-table">
                 <thead>
                   <tr>
@@ -488,6 +568,7 @@ const ModelsSection: React.FC<{
                     <th>Thinking level</th>
                     <th>Reserved context</th>
                     <th>Image mode</th>
+                    <th className="data-table-actions">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -495,10 +576,14 @@ const ModelsSection: React.FC<{
                     const k = modelKey(m);
                     const on = enabled.includes(k);
                     const isDefault = k === defaultKey;
+                    const isCustom = customKeys.has(k);
+                    const isOverridden = !isCustom && overrides[k] !== undefined;
                     return (
                       <tr key={k} className={`${on ? 'enabled' : ''}${isDefault ? ' models-row-default' : ''}`}>
                         <td className="models-table-name" title={k} data-label="Model">
                           {m.name}
+                          {isCustom && <span className="models-row-badge">custom</span>}
+                          {isOverridden && <span className="models-row-badge">edited</span>}
                           {isDefault && <span className="models-default-badge"> (default)</span>}
                           {!isDefault && (
                             <>
@@ -552,14 +637,42 @@ const ModelsSection: React.FC<{
                             ))}
                           </select>
                         </td>
+                        <td data-label="Actions" className="data-table-actions">
+                          <button className="btn models-row-edit" type="button" title="Edit this model"
+                            onClick={() => setDialog({ mode: 'edit', row: m })}>
+                            Edit
+                          </button>
+                          {isCustom && (
+                            <button className="btn btn-danger models-row-remove" type="button" title="Remove this custom model"
+                              onClick={() => removeModel(m)}>
+                              Remove
+                            </button>
+                          )}
+                        </td>
                       </tr>
                     );
                   })}
                 </tbody>
               </table>
-            )
-          )}
+          ) : catalog !== null ? (
+            <div className="field-hint">No models reported by pi.</div>
+          ) : null}
         </div>      </div>
+      {dialog && (
+        <ModelDefModal
+          identity={dialog.mode === 'edit' ? {
+            provider: dialog.row.provider, id: dialog.row.id, isCustom: customKeys.has(modelKey(dialog.row)),
+          } : undefined}
+          values={dialogValues(dialog.mode === 'edit' ? dialog.row : undefined)}
+          defaults={dialog.mode === 'edit' ? {
+            contextWindow: dialog.row.contextWindow, maxTokens: dialog.row.maxTokens, reasoning: dialog.row.reasoning,
+            costInput: dialog.row.costInput, costOutput: dialog.row.costOutput,
+          } : undefined}
+          providers={providerOptions}
+          onSubmit={applyDialog}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </div>
   );
 };
@@ -572,7 +685,7 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
   // Model catalog for the Models section table — POST /models/available asks
   // pi what it can actually reach. null = not loaded yet; the section
   // auto-loads it on first open, Update re-reads it.
-  const [catalog, setCatalog] = useState<{ provider: string; id: string; name: string }[] | null>(null);
+  const [catalog, setCatalog] = useState<CatalogModel[] | null>(null);
   // AUTERE_PROVIDER from GET /settings (top-level field, not a setting)
   const [allowedProviders, setAllowedProviders] = useState<string[]>([]);
   const [modelsLoading, setModelsLoading] = useState(false);
@@ -581,7 +694,7 @@ export const SettingsCard: React.FC<SettingsCardProps> = ({ sseConnected, onSess
     setModelsLoading(true);
     setModelsError(null);
     try {
-      setCatalog(await apiSend<{ provider: string; id: string; name: string }[]>(API.modelsCatalog, 'POST'));
+      setCatalog(await apiSend<CatalogModel[]>(API.modelsCatalog, 'POST'));
     } catch (err: any) {
       setModelsError(err.message || 'Failed to load models from pi');
     } finally {

@@ -535,6 +535,105 @@ describe('SettingsCard models catalog table', () => {
   });
 });
 
+describe('SettingsCard custom models', () => {
+  const modelsSchema: SettingSection[] = [
+    {
+      id: 'models',
+      label: 'Models',
+      fields: [
+        { key: 'modelThinkingLevels', label: 'Thinking level per model', type: 'perModel',
+          perModel: { control: 'select', options: [ { value: '', label: 'pi default' }, { value: 'low', label: 'low' } ] } },
+        { key: 'reserveTokensPercentByModel', label: 'Reserved context per model (%)', type: 'perModel', perModel: { control: 'number', min: 0, max: 90 } },
+        { key: 'visionByModel', label: 'Image input per model', type: 'perModel',
+          perModel: { control: 'select', options: [ { value: '', label: 'metadata' }, { value: 'on', label: 'image' } ] } },
+      ],
+    },
+    // A second section keeps the card out of its "nothing to configure" state.
+    { id: 'general', label: 'General', fields: [{ key: 'a', label: 'A', type: 'text' as const }] },
+  ];
+  const cat = [
+    { provider: 'p1', id: 'm1', name: 'Model One', contextWindow: 200000, maxTokens: 32000, reasoning: true },
+    { provider: 'p2', id: 'm2', name: 'Model Two' },
+  ];
+
+  /** Stub the settings + catalog APIs; PUT /settings is captured for asserts. */
+  function stub(settings: Record<string, any>, saved: { body: any }) {
+    cy.window({ log: false }).then((win) => {
+      win.fetch = (input: any, init?: any) => {
+        const u = String(input);
+        let data: any = { success: true };
+        if (u.includes('/api/v1/settings/schema')) data = { success: true, data: modelsSchema };
+        else if (u.includes('/api/v1/models/available')) data = { success: true, data: cat };
+        else if (u.includes('/api/v1/settings') && init?.method === 'PUT') { saved.body = JSON.parse(init.body); data = { success: true }; }
+        else if (u.includes('/api/v1/settings')) data = { success: true, data: settings, allowedProviders: ['p1', 'p2'] };
+        else if (u.includes('/api/v1/extensions/packages')) data = { success: true, data: { available: [] } };
+        return Promise.resolve({ json: () => Promise.resolve(data) } as any);
+      };
+    });
+  }
+
+  const fill = (label: string, value: string) =>
+    cy.contains('.modal-model-def .field-label', label).parent().find('input').first().clear().type(value);
+
+  it('marks custom models and only offers remove for them', () => {
+    stub({ customModels: [{ provider: 'p1', id: 'local-1', name: 'Local One' }] }, { body: null });
+    cy.mount(<MemoryRouter initialEntries={['/session/s1/settings?section=models']}><SettingsCard sseConnected={true} /></MemoryRouter>);
+    // A custom model renders even though pi has not reported it (yet)
+    cy.get('.models-table tbody tr', { timeout: 10000 }).should('have.length', 3);
+    cy.contains('.models-table tbody tr', 'Local One').find('.models-row-badge').should('have.text', 'custom');
+    cy.contains('.models-table tbody tr', 'Local One').find('.models-row-remove').should('exist');
+    cy.contains('.models-table tbody tr', 'Model One').find('.models-row-remove').should('not.exist');
+    cy.get('.models-row-edit').should('have.length', 3);
+  });
+
+  it('adds a custom model through the dialog and saves it', () => {
+    const saved = { body: null as any };
+    stub({ enabledModels: ['p1/m1'] }, saved);
+    cy.mount(<MemoryRouter initialEntries={['/session/s1/settings?section=models']}><SettingsCard sseConnected={true} /></MemoryRouter>);
+    cy.get('.models-table tbody tr', { timeout: 10000 }).should('have.length', 2);
+    cy.get('.models-add-btn').click();
+    cy.get('.modal-model-def').should('exist');
+    fill('Model id', 'gpt-6.3-astra');
+    fill('Name', 'GPT-6.3 Astra');
+    fill('Context window (tokens)', '1050000');
+    fill('Max output tokens', '128000');
+    fill('Cost per Mtok (input / output)', '8');
+    cy.get('.modal-model-def .btn-primary').click();
+    cy.get('.modal-model-def').should('not.exist');
+    // The new row is shown right away (pi only sees it after the restart)
+    cy.contains('.models-table tbody tr', 'GPT-6.3 Astra').should('exist');
+    cy.contains('button', 'Save Settings').click();
+    cy.wrap(null).should(() => {
+      expect(saved.body.customModels).to.deep.eq([{
+        provider: 'p1', id: 'gpt-6.3-astra', name: 'GPT-6.3 Astra',
+        contextWindow: 1050000, maxTokens: 128000, costInput: 8,
+      }]);
+    });
+  });
+
+  it('edits a pi model into an override and removes a custom one', () => {
+    const saved = { body: null as any };
+    stub({ enabledModels: ['p1/m1'], customModels: [{ provider: 'p2', id: 'local-1', name: 'Local One' }] }, saved);
+    cy.mount(<MemoryRouter initialEntries={['/session/s1/settings?section=models']}><SettingsCard sseConnected={true} /></MemoryRouter>);
+    cy.get('.models-table tbody tr', { timeout: 10000 }).should('have.length', 3);
+    // Edit the pi-reported model: values left empty stay pi's
+    cy.contains('.models-table tbody tr', 'Model One').find('.models-row-edit').click();
+    cy.get('.modal-model-def').should('exist');
+    fill('Context window (tokens)', '400000');
+    cy.get('.modal-model-def .btn-primary').click();
+    cy.contains('.models-table tbody tr', 'Model One').find('.models-row-badge').should('have.text', 'edited');
+    // Remove the custom one
+    cy.contains('.models-table tbody tr', 'Local One').find('.models-row-remove').click();
+    cy.contains('.models-table tbody tr', 'Local One').should('not.exist');
+    cy.contains('button', 'Save Settings').click();
+    cy.wrap(null).should(() => {
+      expect(saved.body.modelOverrides).to.deep.eq({ 'p1/m1': { contextWindow: 400000 } });
+      expect(saved.body.customModels).to.deep.eq([]);
+      expect(saved.body.enabledModels).to.deep.eq(['p1/m1']);
+    });
+  });
+});
+
 describe('SettingsCard codemode/mcp (pi 1.0)', () => {
   const toolSchema = [
     { id: 'chat', label: 'Chat', fields: [

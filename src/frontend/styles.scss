@@ -2241,6 +2241,34 @@ html, body {
   &:hover { opacity: 1; text-decoration: underline; }
 }
 
+// Settings -> Models: custom / edited row badges and row actions
+.models-head-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.models-row-badge {
+  margin-left: 0.4rem;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.05rem 0.35rem;
+  border: 1px solid var(--c-border);
+  border-radius: 0.25rem;
+  color: var(--c-muted);
+}
+
+.model-def-cost-row {
+  display: flex;
+  gap: 0.5rem;
+
+  .input { flex: 1 1 0; min-width: 0; }
+}
+
+.modal-model-def {
+  max-width: 520px;
+}
+
 // Cross-session messaging grants (Create/Edit session)
 .session-messaging {
   margin-top: 0.75rem;

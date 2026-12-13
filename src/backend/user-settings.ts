@@ -23,6 +23,7 @@ import { USER_SETTINGS_DIR, PI_DIR } from './constants.js';
 import { getPiEnvDir, ensurePiEnv, materializeEnvExtensions } from './pi-env.js';
 import { replaceMcpServers } from './mcp-config.js';
 import { isPiImagesInstalled } from './image-models.js';
+import { sanitizeModelDefs, applyModelDefs } from './model-defs.js';
 import { matchModelMap, parseProviderList } from '../shared/format.js';
 import { log } from './logger.js';
 import { writePrivateFile } from './private-file.js';
@@ -137,9 +138,10 @@ export function getAllUserSettings(user: string): UserSettings {
 // ── Save user settings ──
 
 export function saveUserSettings(user: string, settings: UserSettings): void {
+  const prev = readUserSettingsFile(user);
   const normalized = { ...settings, sessionTabLimit: normalizeSessionTabLimit(settings.sessionTabLimit) };
   writeUserSettingsFile(user, normalized);
-  applySettingsToPiEnv(user, normalized);
+  applySettingsToPiEnv(user, normalized, prev);
 }
 
 /**
@@ -156,7 +158,7 @@ export function setUserSetting(user: string, key: string, value: any): void {
  * user's pi process picks them up. The env dir is seeded from the global
  * ~/.pi/agent on first use; this overrides the seeded defaults per user.
  */
-function applySettingsToPiEnv(user: string, settings: UserSettings): void {
+function applySettingsToPiEnv(user: string, settings: UserSettings, prev: UserSettings = {}): void {
   const envDir = ensurePiEnv(user);
 
   try {
@@ -291,6 +293,10 @@ function applySettingsToPiEnv(user: string, settings: UserSettings): void {
       renameSync(tmp, configPath);
       invalidateCache(configPath);
     }
+    // Custom models + per-model edits → envDir/models.json (pi models/modelsOverrides)
+    if ('customModels' in settings || 'modelOverrides' in settings) {
+      writeModelDefs(user, envDir, settings, prev);
+    }
     // Force-image input overrides → envDir/models.json (pi modelOverrides)
     if ('visionByModel' in settings || 'enabledModels' in settings) {
       writeVisionOverrides(user, envDir);
@@ -310,6 +316,35 @@ function applySettingsToPiEnv(user: string, settings: UserSettings): void {
   } catch (err) {
     log.settings.error(`Failed to apply settings to pi env for user "${user}":`, err);
   }
+}
+
+/**
+ * Write the user's custom models and per-model overrides into the env's
+ * models.json. Everything this feature does not own (other providers, baseUrl,
+ * headers, the vision-forced input override) is preserved. The previously
+ * stored settings are passed so entries removed in the UI are pruned here —
+ * pi reads models.json at process start, so the settings-save restart makes
+ * the result live.
+ */
+function writeModelDefs(user: string, envDir: string, settings: UserSettings, prev: UserSettings): void {
+  const modelsPath = join(envDir, 'models.json');
+  let current: any = {};
+  if (existsSync(modelsPath)) {
+    try { current = JSON.parse(readFileSync(modelsPath, 'utf-8')); } catch {}
+  }
+  const { customModels, modelOverrides } = sanitizeModelDefs(
+    settings.customModels ?? prev.customModels,
+    settings.modelOverrides ?? prev.modelOverrides,
+    getAllowedProviders(),
+  );
+  const next = applyModelDefs(current, { customModels, modelOverrides }, {
+    customModels: prev.customModels,
+    modelOverrides: prev.modelOverrides,
+  });
+  const tmp = join(envDir, `.models-tmp-${randomUUID()}`);
+  writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
+  renameSync(tmp, modelsPath);
+  invalidateCache(modelsPath);
 }
 
 /**

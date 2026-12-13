@@ -36,3 +36,25 @@ export interface SettingSection {
   label: string;
   fields: SettingField[];
 }
+
+/** Model fields the Models settings page edits. */
+export interface ModelFields {
+  name?: string;
+  contextWindow?: number;
+  maxTokens?: number;
+  reasoning?: boolean;
+  /** Cost per million input tokens */
+  costInput?: number;
+  /** Cost per million output tokens */
+  costOutput?: number;
+}
+
+/** A model the user declares (pi models.json providers.<provider>.models). */
+export interface CustomModel extends ModelFields {
+  provider: string;
+  id: string;
+}
+
+/** Field overrides for a model pi already knows (models.json modelOverrides). */
+export type ModelOverride = ModelFields;
+

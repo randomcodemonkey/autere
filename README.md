@@ -166,7 +166,7 @@ Per-user pi env (under `~/.autere/pi-envs/<user>/`):
 | `file-changes/*.jsonl` | Per-session file change log (Files -> Session Edits) |
 | `images/`, `uploads/` | Generated images / session attachments |
 | `9router-config.json` | 9router endpoint + per-user settings overrides |
-| `models.json` | pi model overrides (per-input-type forcing) |
+| `models.json` | pi custom models (Settings → Models "Add model") and model overrides (per-model edits, per-input-type forcing) |
 | `settings.json` | pi settings for the session environment |
 | `mcp.json` | MCP servers for this user's pi sessions (Settings → MCP Servers; per user, not seeded from the master env) |
 | `janitor-config.json`, `dedup-stats.json` | Extension state (live-read) |
