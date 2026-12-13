@@ -3528,7 +3528,9 @@ textarea.skills-textarea {
   .issues-empty { padding: 0.5rem; }
   .issue-id {
     font-family: 'SF Mono', 'Fira Code', monospace;
-    white-space: nowrap;
+    // Ids are agent-chosen and may have no whitespace at all; wrapping them
+    // keeps the table (and the page) from scrolling sideways on mobile.
+    overflow-wrap: anywhere;
   }
   .issue-new {
     display: inline-block;
