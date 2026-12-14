@@ -36,7 +36,6 @@
     "web-push": "^3.6.7"
   },
   "devDependencies": {
-    "@randomcodemonkey/aurora": "https://github.com/randomcodemonkey/aurora/releases/download/v0.9.29/randomcodemonkey-aurora-0.9.29.tgz",
     "@codemirror/commands": "^6.11.1",
     "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/language": "^6.13.1",
@@ -47,6 +46,7 @@
     "@eslint/js": "^10.0.1",
     "@lezer/highlight": "^1.2.5",
     "@monaco-editor/react": "^4.7.0",
+    "@randomcodemonkey/aurora": "https://github.com/randomcodemonkey/aurora/releases/download/v0.10.1/randomcodemonkey-aurora-0.10.1.tgz",
     "@types/cypress": "^1.1.6",
     "@types/dompurify": "^3.2.0",
     "@types/node": "^20.11.0",
@@ -62,6 +62,7 @@
     "eslint-plugin-react-hooks": "^7.1.1",
     "globals": "^17.12.0",
     "marked": "^18.0.11",
+    "mermaid": "^12.4.1",
     "monaco-editor": "^0.56.0",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",
