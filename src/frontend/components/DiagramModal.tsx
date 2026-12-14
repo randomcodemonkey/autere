@@ -119,7 +119,7 @@ export function DiagramModal({ sources, onClose }: { sources: string[]; onClose:
       <div className="modal-header">
         <h3>Diagram</h3>
         <button
-          className={`btn btn-sm${fit ? '' : ' btn-ghost'}`}
+          className="btn btn-sm"
           onClick={() => setFit((v) => !v)}
           aria-pressed={fit}
           title={fit ? 'Back to the diagram at 100%' : 'Zoom the diagram to fit the window'}
