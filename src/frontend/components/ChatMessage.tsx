@@ -6,7 +6,8 @@ import { Caret } from './Caret';
  * ChatMessage component used by StreamCard.
  */
 
-import React, { useState, useEffect, memo } from 'react';
+import React, { useState, useEffect, useMemo, memo } from 'react';
+import { DiagramModal } from './DiagramModal';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import type { StreamMessage, StreamImage } from '../types';
@@ -182,6 +183,16 @@ export function renderMd(text: string): string {
   return DOMPurify.sanitize(html);
 }
 
+// ```mermaid / ~~~mermaid fences, with an optional trailing info string.
+// An unclosed fence still matches (up to the end) - the message is only
+// offered once it is complete, so that case is just a malformed diagram.
+const MERMAID_FENCE = /(?:^|\n)[ \t]*(?:```|~~~)[ \t]*mermaid\b[^\n]*\n([\s\S]*?)(?:\n[ \t]*(?:```|~~~)[ \t]*(?=\n|$)|$)/g;
+
+/** Diagram sources of a message; empty when it has none. */
+export function mermaidSources(text: string): string[] {
+  return [...text.matchAll(MERMAID_FENCE)].map((m) => m[1]).filter((s) => s.trim());
+}
+
 export function renderEditDiff(text: string, collapsed: boolean = false, maxLines: number = 12, isError: boolean = false): React.ReactNode {
   if (!text) return null;
 
@@ -284,6 +295,14 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
   const [lightbox, setLightbox] = useState(false);
   // Tool command line: click toggles between one ellipsized line and full wrap
   const [cmdExpanded, setCmdExpanded] = useState(false);
+  const [diagramsOpen, setDiagramsOpen] = useState(false);
+
+  // Only completed messages offer a diagram: mid-stream the fence may not be
+  // closed yet, and the modal renders the source once rather than per token.
+  const diagrams = useMemo(
+    () => (msg.streaming ? [] : mermaidSources(displayText)),
+    [displayText, msg.streaming],
+  );
 
   // Close the image lightbox on Escape
   useEffect(() => {
@@ -495,6 +514,15 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
       )}
       {/* Long streaming tool output collapses like a result; the command
           header keeps its own toggle */}
+      {diagrams.length > 0 && (
+        <button
+          className="stream-text-truncated stream-diagram-btn"
+          onClick={() => setDiagramsOpen(true)}
+          title="Render the mermaid diagrams in this message"
+        >
+          <i className="fa-solid fa-diagram-project" aria-hidden="true" /> show diagram{diagrams.length > 1 ? ` (${diagrams.length})` : ''}
+        </button>
+      )}
       {isLong && (
         <div
           className="stream-text-truncated"
@@ -508,6 +536,7 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
               : `${bodyText.length - truncLen} more characters - click to expand`}
         </div>
       )}
+      {diagramsOpen && <DiagramModal sources={diagrams} onClose={() => setDiagramsOpen(false)} />}
     </div>
   );
 });

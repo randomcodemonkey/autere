@@ -63,4 +63,31 @@ describe('Modal', () => {
     );
     cy.get('.modal').should('have.class', 'modal-status');
   });
+
+  it('leaves plain dialogs without a full-screen control', () => {
+    cy.mount(
+      <Modal open={true} onClose={cy.stub()}>
+        <div className="modal-header"><h3>Plain</h3></div>
+      </Modal>
+    );
+    cy.get('.modal-fullscreen-toggle').should('not.exist');
+  });
+
+  it('opts into aurora full screen when asked', () => {
+    cy.mount(
+      <Modal open={true} onClose={cy.stub()} fullscreen>
+        <div className="modal-header">
+          <h3>Diagram</h3>
+          <button className="modal-close">x</button>
+        </div>
+      </Modal>
+    );
+    cy.get('.modal-header .modal-fullscreen-toggle').should('have.attr', 'aria-pressed', 'false');
+    cy.get('.modal-fullscreen-toggle').click();
+    cy.get('.modal').should('have.class', 'is-fullscreen');
+    cy.get('.modal').should('have.css', 'position', 'fixed');
+    cy.get('.modal-fullscreen-toggle').should('have.attr', 'aria-pressed', 'true');
+    cy.get('.modal-fullscreen-toggle').click();
+    cy.get('.modal').should('not.have.class', 'is-fullscreen');
+  });
 });

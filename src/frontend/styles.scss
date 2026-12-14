@@ -1660,6 +1660,72 @@ html, body {
     background: var(--c-border);
     color: var(--c-text-2);
   }
+
+  // "show diagram" reuses the badge look as a button
+  &.stream-diagram-btn {
+    border: none;
+    font-family: inherit;
+    margin-left: 0.35rem;
+  }
+}
+
+// Mermaid diagrams of a completed message (DiagramModal). The SVG carries the
+// palette mermaid was given at render time, so the backdrop has to match.
+.modal-diagram .diagram-body {
+  background: var(--c-surface);
+  overflow: auto;
+}
+
+.diagram-svg {
+  & + & {
+    margin-top: 1rem;
+  }
+
+  // Natural size: shrinking a wide graph to the modal makes the labels
+  // unreadable, so the body scrolls instead (see naturalSize()).
+  svg {
+    display: block;
+    max-width: none;
+    margin: 0;
+  }
+}
+
+// "fit to window" zooms: the drawing is scaled to the body box in both
+// directions (preserveAspectRatio keeps the ratio), small graphs included.
+.modal-diagram .diagram-body.is-fit {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-height: 60vh;
+  overflow: hidden;
+
+  .diagram-svg {
+    flex: 1 1 0;
+    min-height: 0;
+    margin: 0;
+  }
+
+  .diagram-svg svg {
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    max-height: none;
+  }
+}
+
+// in the full-screen dialog the window itself is the box
+.modal.is-fullscreen .diagram-body.is-fit {
+  min-height: 0;
+}
+
+.diagram-error pre {
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 0.5rem;
+  border-radius: 0.25rem;
+  background: var(--c-muted-bg);
+  font-family: 'SF Mono', 'Fira Code', monospace;
 }
 
 .stream-cursor {

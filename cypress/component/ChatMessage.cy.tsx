@@ -268,3 +268,93 @@ describe('ChatMessage — timestamps', () => {
     cy.get('.stream-timestamp').should('contain', old.toLocaleDateString());
   });
 });
+
+describe('ChatMessage — mermaid diagrams', () => {
+  const diagram = 'flowchart LR\n    A["client"] --> B["gateway"]\n    B --> C[("db")]';
+
+  const mountWith = (text: string, streaming = false) => cy.mount(
+    <ChatMessage
+      msg={{ ...base, streaming }}
+      role="assistant"
+      displayText={text}
+      isAssistant={true}
+      isToolResult={false}
+      isLong={false}
+      truncLen={5000}
+    />,
+  );
+
+  it('offers a diagram for a completed message and keeps the source', () => {
+    mountWith('Look:\n\n```mermaid\n' + diagram + '\n```\n\ndone');
+    cy.get('.stream-diagram-btn').should('contain', 'show diagram');
+    cy.get('.md-rendered pre code').should('contain', 'flowchart LR');
+  });
+
+  it('renders the diagram into a modal', () => {
+    mountWith('```mermaid\n' + diagram + '\n```');
+    cy.get('.stream-diagram-btn').click();
+    cy.get('.modal-diagram').should('be.visible');
+    cy.get('.modal-diagram .diagram-svg svg', { timeout: 10000 }).should('exist');
+    cy.get('.modal-diagram .diagram-svg svg text').should('contain', 'client');
+  });
+
+  it('does not offer a diagram while the message streams', () => {
+    mountWith('```mermaid\n' + diagram + '\n```', true);
+    cy.get('.stream-diagram-btn').should('not.exist');
+  });
+
+  it('offers nothing for a message without mermaid', () => {
+    mountWith('plain **markdown**');
+    cy.get('.stream-diagram-btn').should('not.exist');
+  });
+
+  it('keeps a wide diagram at its own size without widening the page', () => {
+    const wide = 'flowchart LR\n'
+      + '    A["groups, e.g. EnvA-Non-Prod-Rancher-Application"] --> B["central keycloak realm: identity only"]\n'
+      + '    B --> C["agentgateway (module 153): trusts only Env A issuer"]\n'
+      + '    C --> D[("PostgreSQL (CNPG): catalog, encrypted env tokens, audit")]\n'
+      + '    D --> E["registrar hook: PUT manifest every 5 min"]\n'
+      + '    E --> F["admin: remove / optional review in /ui/admin"]';
+    mountWith('```mermaid\n' + wide + '\n```');
+    cy.get('.stream-diagram-btn').click();
+    cy.get('.modal-diagram .diagram-svg svg', { timeout: 10000 }).should('exist');
+    cy.get('.modal-diagram .diagram-svg svg').then(($svg) => {
+      const svg = $svg[0] as SVGSVGElement;
+      const box = svg.getAttribute('viewBox')!.trim().split(/\s+/).map(Number);
+      // natural layout size, not stretched to the modal width
+      expect(Math.round(Number(svg.getAttribute('width')))).to.eq(Math.round(box[2]));
+    });
+    cy.document().then((d) => {
+      // the modal body scrolls; the page never does
+      expect(d.documentElement.scrollWidth).to.be.at.most(d.documentElement.clientWidth);
+      const body = d.querySelector('.diagram-body') as HTMLElement;
+      expect(body.scrollWidth).to.be.greaterThan(body.clientWidth);
+      const m = d.querySelector('.modal-diagram')!.getBoundingClientRect();
+      const o = d.querySelector('.modal-overlay')!.getBoundingClientRect();
+      expect(Math.abs((m.left + m.right) / 2 - (o.left + o.right) / 2)).to.be.lessThan(1);
+    });
+  });
+
+  it('offers full screen and fit-to-window in the diagram dialog', () => {
+    mountWith('```mermaid\n' + diagram + '\n```');
+    cy.get('.stream-diagram-btn').click();
+    cy.get('.modal-diagram .diagram-svg svg', { timeout: 10000 }).should('exist');
+    // aurora injects the control only for dialogs that opt in
+    cy.get('.modal-diagram .modal-fullscreen-toggle').click();
+    cy.get('.modal-diagram').should('have.class', 'is-fullscreen');
+    cy.get('.modal-diagram .modal-fullscreen-toggle').click();
+    cy.get('.modal-diagram').should('not.have.class', 'is-fullscreen');
+    cy.contains('.modal-diagram .btn', 'fit to window').click();
+    cy.get('.diagram-body').should('have.class', 'is-fit');
+    // fit zooms the drawing into the box (also upward for a small graph)
+    cy.get('.modal-diagram .diagram-svg svg').then(($svg) => {
+      const svg = $svg[0] as SVGSVGElement;
+      const box = svg.parentElement as HTMLElement;
+      expect(Math.round(svg.getBoundingClientRect().width)).to.eq(Math.round(box.clientWidth));
+      // zoomed up: larger than the graph's own layout width
+      expect(Number(svg.getAttribute('width'))).to.be.lessThan(box.clientWidth);
+    });
+    cy.contains('.modal-diagram .btn', 'reset zoom').click();
+    cy.get('.diagram-body').should('not.have.class', 'is-fit');
+  });
+});
