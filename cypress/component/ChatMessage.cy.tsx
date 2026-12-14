@@ -357,4 +357,33 @@ describe('ChatMessage — mermaid diagrams', () => {
     cy.contains('.modal-diagram .btn', 'reset zoom').click();
     cy.get('.diagram-body').should('not.have.class', 'is-fit');
   });
+
+  it('gives every diagram its own button', () => {
+    const first = 'flowchart LR\n    A["first"] --> B["one"]';
+    const second = 'flowchart LR\n    X["second"] --> Y["two"]';
+    mountWith('```mermaid\n' + first + '\n```\n\ntext between\n\n```mermaid\n' + second + '\n```');
+    cy.get('.stream-diagram-btn').should('have.length', 2);
+    // both sources stay in the transcript
+    cy.get('.md-rendered pre code').should('have.length', 2);
+    cy.get('.stream-diagram-btn').eq(1).click();
+    cy.get('.modal-diagram .diagram-svg svg', { timeout: 10000 }).should('have.length', 1);
+    cy.get('.modal-diagram .diagram-svg svg text').should('contain', 'second').and('not.contain', 'first');
+  });
+
+  it('offers no diagram button for a collapsed long message', () => {
+    cy.mount(
+      <ChatMessage
+        msg={{ ...base, streaming: false }}
+        role="assistant"
+        displayText={'```mermaid\n' + diagram + '\n```\n\n' + 'padding text '.repeat(200)}
+        isAssistant={true}
+        isToolResult={false}
+        isLong={true}
+        truncLen={200}
+      />,
+    );
+    cy.get('.stream-diagram-btn').should('not.exist');
+    cy.get('.stream-text-truncated').click();
+    cy.get('.stream-diagram-btn').should('have.length', 1);
+  });
 });

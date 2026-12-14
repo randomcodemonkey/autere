@@ -1661,11 +1661,11 @@ html, body {
     color: var(--c-text-2);
   }
 
-  // "show diagram" reuses the badge look as a button
+  // "show diagram" reuses the badge look as a button under its code block
   &.stream-diagram-btn {
     border: none;
     font-family: inherit;
-    margin-left: 0.35rem;
+    margin: 0.15rem 0 0.5rem;
   }
 }
 

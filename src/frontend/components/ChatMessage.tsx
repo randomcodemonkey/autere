@@ -6,7 +6,7 @@ import { Caret } from './Caret';
  * ChatMessage component used by StreamCard.
  */
 
-import React, { useState, useEffect, useMemo, memo } from 'react';
+import React, { useState, useEffect, memo } from 'react';
 import { DiagramModal } from './DiagramModal';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
@@ -188,9 +188,21 @@ export function renderMd(text: string): string {
 // offered once it is complete, so that case is just a malformed diagram.
 const MERMAID_FENCE = /(?:^|\n)[ \t]*(?:```|~~~)[ \t]*mermaid\b[^\n]*\n([\s\S]*?)(?:\n[ \t]*(?:```|~~~)[ \t]*(?=\n|$)|$)/g;
 
-/** Diagram sources of a message; empty when it has none. */
-export function mermaidSources(text: string): string[] {
-  return [...text.matchAll(MERMAID_FENCE)].map((m) => m[1]).filter((s) => s.trim());
+type MessageBlock = { md: string; mermaid?: string };
+
+/** Split a message into markdown chunks that each end at a mermaid fence.
+ *  The fence stays in its chunk (source visible, copyable); `mermaid` is the
+ *  diagram it contains, if any. */
+function diagramBlocks(text: string): MessageBlock[] {
+  const blocks: MessageBlock[] = [];
+  let last = 0;
+  for (const m of text.matchAll(MERMAID_FENCE)) {
+    const end = (m.index ?? 0) + m[0].length;
+    blocks.push({ md: text.slice(last, end), mermaid: m[1].trim() || undefined });
+    last = end;
+  }
+  if (last < text.length) blocks.push({ md: text.slice(last) });
+  return blocks;
 }
 
 export function renderEditDiff(text: string, collapsed: boolean = false, maxLines: number = 12, isError: boolean = false): React.ReactNode {
@@ -295,14 +307,7 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
   const [lightbox, setLightbox] = useState(false);
   // Tool command line: click toggles between one ellipsized line and full wrap
   const [cmdExpanded, setCmdExpanded] = useState(false);
-  const [diagramsOpen, setDiagramsOpen] = useState(false);
-
-  // Only completed messages offer a diagram: mid-stream the fence may not be
-  // closed yet, and the modal renders the source once rather than per token.
-  const diagrams = useMemo(
-    () => (msg.streaming ? [] : mermaidSources(displayText)),
-    [displayText, msg.streaming],
-  );
+  const [openDiagram, setOpenDiagram] = useState<string | null>(null);
 
   // Close the image lightbox on Escape
   useEffect(() => {
@@ -341,7 +346,12 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
   const mdClass = renderMarkdown ? ' md-rendered' : '';
   const textClass = (isToolResult ? 'stream-tool-output' : 'stream-text' + (isNonText ? ' stream-non-text' : '') + mdClass) + (expanded ? ' expanded' : '') + (isError ? ' stream-error' : '');
   const renderText = role === 'thinking' ? stripExtraNewlines(showText) : showText;
-  const renderedText = renderMarkdown ? renderMd(renderText) : '';
+  // Each mermaid fence gets its own button. Nothing while streaming (the fence
+  // may be unclosed) and nothing while a long message is collapsed (the cut
+  // could land mid-fence).
+  const blocks = renderMarkdown && !msg.streaming && !(isLong && !expanded)
+    ? diagramBlocks(renderText)
+    : null;
   const ansiNodes = renderMarkdown || role === 'edit' ? null : renderAnsi(renderText);
   const ts = formatTimestamp(msg.timestamp);
 
@@ -441,7 +451,20 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
           : emptyThinking
           ? <span className="stream-empty-marker">…</span>
           : renderMarkdown
-            ? <span dangerouslySetInnerHTML={{ __html: renderedText }} />
+            ? (blocks ?? [{ md: renderText }]).map((b, i) => (
+              <React.Fragment key={i}>
+                <span dangerouslySetInnerHTML={{ __html: renderMd(b.md) }} />
+                {b.mermaid && (
+                  <button
+                    className="stream-text-truncated stream-diagram-btn"
+                    onClick={() => setOpenDiagram(b.mermaid!)}
+                    title="Show this diagram"
+                  >
+                    <i className="fa-solid fa-diagram-project" aria-hidden="true" /> show diagram
+                  </button>
+                )}
+              </React.Fragment>
+            ))
             : ansiNodes}
         {msg.file && (
           <div className="file-card">
@@ -514,15 +537,6 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
       )}
       {/* Long streaming tool output collapses like a result; the command
           header keeps its own toggle */}
-      {diagrams.length > 0 && (
-        <button
-          className="stream-text-truncated stream-diagram-btn"
-          onClick={() => setDiagramsOpen(true)}
-          title="Render the mermaid diagrams in this message"
-        >
-          <i className="fa-solid fa-diagram-project" aria-hidden="true" /> show diagram{diagrams.length > 1 ? ` (${diagrams.length})` : ''}
-        </button>
-      )}
       {isLong && (
         <div
           className="stream-text-truncated"
@@ -536,7 +550,7 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
               : `${bodyText.length - truncLen} more characters - click to expand`}
         </div>
       )}
-      {diagramsOpen && <DiagramModal sources={diagrams} onClose={() => setDiagramsOpen(false)} />}
+      {openDiagram && <DiagramModal sources={[openDiagram]} onClose={() => setOpenDiagram(null)} />}
     </div>
   );
 });
