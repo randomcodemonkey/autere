@@ -3622,9 +3622,15 @@ textarea.skills-textarea {
   .issues-empty { padding: 0.5rem; }
   .issue-id {
     font-family: 'SF Mono', 'Fira Code', monospace;
-    // Ids are agent-chosen and may have no whitespace at all; wrapping them
-    // keeps the table (and the page) from scrolling sideways on mobile.
-    overflow-wrap: anywhere;
+    // Ids are agent-chosen and may have no whitespace at all. aurora wraps
+    // every cell per character; on desktop that gives the column a
+    // one-character min width, so it collapsed to a letter per line. Break at
+    // hyphens in the desktop table; mobile cards keep the per-character wrap.
+    overflow-wrap: normal;
+    // Desktop: a preferred width keeps the id column from claiming half the
+    // table on its own; it can still shrink to the longest hyphen segment.
+    @media (min-width: 769px) { width: 10rem; }
+    @media (max-width: 768px) { overflow-wrap: anywhere; }
   }
   .issue-new {
     display: inline-block;
@@ -3641,14 +3647,26 @@ textarea.skills-textarea {
     vertical-align: middle;
   }
   .issue-time { white-space: nowrap; color: var(--c-text-faint); }
-  // Flexible column: it absorbs the table's leftover width (a fixed
-  // max-width there pushed the action buttons out of the card).
+  // No width here: `width: 100%` claimed the whole table, so every other
+  // column fell back to its min-content width and the id squeezed to one
+  // character per line. Plain auto layout gives this text column the leftover.
   .issue-content {
-    width: 100%;
     overflow-wrap: anywhere;
   }
   .issue-acknowledged .issue-id { color: var(--c-text-faint); }
   .issue-delete:hover { color: var(--c-danger, var(--c-danger-strong)); }
+  // Inline buttons never wrap (adjacent JSX has no whitespace to break at), so
+  // the actions column claimed the width of all three buttons and squeezed the
+  // content beside it. The wrapper flexes instead of the td: a flex td stops
+  // being a table cell and its bottom border no longer meets the row's.
+  .issue-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.3rem;
+
+    .btn { width: auto; margin: 0; }
+  }
 }
 
 .issue-severity {
@@ -3678,10 +3696,11 @@ textarea.skills-textarea {
     cursor: pointer;
     &:hover { text-decoration: underline; }
   }
-  .tool-description { width: 100%; overflow-wrap: anywhere; }
+  .tool-description { overflow-wrap: anywhere; }
+  // Parameters wrap instead of staying on one line: a long signature used to
+  // widen the table and leave the description a sliver.
   .tool-params {
     font-family: 'SF Mono', 'Fira Code', monospace;
-    white-space: nowrap;
     color: var(--c-text-faint);
   }
   .tool-timeout { white-space: nowrap; color: var(--c-text-faint); }

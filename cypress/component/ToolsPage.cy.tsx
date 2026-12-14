@@ -37,6 +37,24 @@ describe('ToolsPage', () => {
     return onRefresh;
   };
 
+  it('keeps the table inside its container for a long parameter list', () => {
+    // Regression: nowrap parameters plus a width: 100% description overflowed
+    // the card and left the description column a sliver.
+    cy.viewport(900, 800);
+    mount({
+      tools: [TOOL({
+        description: 'Fetches the current water discharge for the Kymijoki river stations from the open data API.',
+        params: ['station', 'from', 'to', 'resolution', 'includeForecast', 'timezone'].map((name) => ({ name, required: false })),
+      })],
+    });
+    cy.get('.tools-card .table-responsive').then(($wrap) => {
+      expect($wrap[0].scrollWidth).to.be.at.most($wrap[0].clientWidth + 1);
+    });
+    cy.get('.tool-description').then(($td) => {
+      expect($td[0].getBoundingClientRect().width).to.be.greaterThan(80);
+    });
+  });
+
   it('lists tools with their description, parameters and enabled state', () => {
     mount({ tools: [TOOL(), TOOL({ name: 'off', enabled: false, description: 'disabled one' })] });
     cy.get('.tools-card tbody tr').should('have.length', 2);

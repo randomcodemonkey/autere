@@ -75,13 +75,15 @@ export const IssuesPage: React.FC<IssuesPageProps> = ({ issues, loadError, onRef
                 <span className="stream-text md-rendered" dangerouslySetInnerHTML={{ __html: renderMd(issue.content) }} />
               </TD>
               <TD label="Actions" className="data-table-actions">
-                {onCreateSession && (
-                  <button className="btn btn-primary issue-create-session" type="button" onClick={() => onCreateSession(issue)}>Create session</button>
-                )}
-                {!issue.acknowledged && (
-                  <button className="btn btn" type="button" onClick={() => acknowledge(issue.id)}>Acknowledge</button>
-                )}
-                <button className="btn issue-delete" type="button" onClick={() => remove(issue.id)}>Delete</button>
+                <div className="issue-actions">
+                  {onCreateSession && (
+                    <button className="btn btn-primary issue-create-session" type="button" onClick={() => onCreateSession(issue)}>Create session</button>
+                  )}
+                  {!issue.acknowledged && (
+                    <button className="btn btn" type="button" onClick={() => acknowledge(issue.id)}>Acknowledge</button>
+                  )}
+                  <button className="btn issue-delete" type="button" onClick={() => remove(issue.id)}>Delete</button>
+                </div>
               </TD>
             </tr>
           ))}

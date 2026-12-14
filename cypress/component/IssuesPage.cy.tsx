@@ -100,6 +100,17 @@ describe('IssuesPage', () => {
     cy.then(() => expect(calls).to.have.length(0));
   });
 
+  it('keeps the id column readable in the desktop table', () => {
+    // Regression: the content column asked for width: 100% while the id cell
+    // wrapped per character, so the id column collapsed to one letter per
+    // line and the row grew to the length of the id.
+    cy.viewport(1280, 800);
+    cy.mount(<IssuesPage issues={[ISSUE({ id: 'jenkins-flex-component-tests-develop' })]} loadError={null} onRefresh={cy.stub().resolves()} />);
+    cy.get('.issue-id').then(($td) => {
+      expect($td[0].getBoundingClientRect().width).to.be.greaterThan(100);
+    });
+  });
+
   it('shows an empty state and surfaces load errors', () => {
     cy.mount(<IssuesPage issues={[]} loadError={null} onRefresh={cy.stub().resolves()} />);
     cy.get('.issues-empty').should('contain', 'No issues');
