@@ -18,7 +18,7 @@ mkdirSync(join(agentDir, "file-changes"), { recursive: true });
 process.env.PI_CODING_AGENT_DIR = agentDir;
 // workdir lives under /tmp — override the default ignore so test files count
 // (pg/pgdata exercise the segment matcher; neither appears in the tmpdir name)
-process.env.EDIT_IGNORE_PATHS = join(agentDir, "nothing") + ":pg:pgdata:/home/autere/pgdata";
+process.env.EDIT_IGNORE_PATHS = agentDir + ":pg:pgdata:/home/autere/pgdata";
 process.chdir(work);
 
 // Import the extension (TypeScript); fall back to esbuild when this node
@@ -141,22 +141,15 @@ assert(!case4Cards.some((c) => c.data.path.endsWith("f-own.txt")), "OTHER sessio
 console.log("smoke-test OK: cross-session change suppression (no leaked cards)");
 
 // ── Case 5: cross-session DELETION suppression ──
-// Same as case 4 but the other session DELETED the file: no stat is left,
-// so the guard must compare the snapshot's baseline mtime against the ledger.
-// (Regression: statSync(path) threw on deleted files → guard never fired.)
-// Setup: f-del.txt exists and is wiped so instance 2's baseline snapshot
-// stats it; the OTHER instance already recorded the deletion in the ledger
-// at a ts within the ±2s window.
+// Same as case 4 but the other session DELETED the file. The baseline mtime
+// is old, so the guard must use the deletion claim time inside our window,
+// not compare the ledger against the deleted file's old mtime.
 writeFileSync(join(work, "f-del.txt"), "del\n");
-// give it an mtime clearly after the current ledger entries
-utimesSync(join(work, "f-del.txt"), new Date(), new Date(Date.now() + 10000));
+utimesSync(join(work, "f-del.txt"), new Date(Date.now() - 3600000), new Date(Date.now() - 3600000));
 fire2("tool_execution_start", { toolName: "bash", toolCallId: "x3", args: { command: "sleep" } }, {});
-// other instance's claim: deleted at (baseline mtime + 100ms) — inside window
-const stDel = statSync(join(work, "f-del.txt"));
+// other instance's deletion claim, observed inside session 2's window
 appendFileSync(join(agentDir, "file-changes", ".changes-ledger.jsonl"),
-  JSON.stringify({ ts: stDel.mtimeMs + 100, path: join(work, "f-del.txt") }) + "\n");
-// force ledger reload next loadLedger()
-utimesSync(join(agentDir, "file-changes", ".changes-ledger.jsonl"), new Date(), new Date());
+  JSON.stringify({ kind: "change", session: "other-session", path: join(work, "f-del.txt"), ts: Date.now(), mtime: null }) + "\n");
 rmSync(join(work, "f-del.txt"));
 fire2("tool_execution_end", { toolName: "bash", toolCallId: "x3" }, {});
 assert(!entries2.some((e) => e.type === "file_change" && e.data.path.endsWith("f-del.txt")),
@@ -210,3 +203,54 @@ const relCards = entries.filter((e) => e.type === "file_change" && e.data.change
 assert(relCards.length === 1, "relative redirect after cd was missed");
 assert(relCards[0].data.change === "created", `wrong change: ${relCards[0].data.change}`);
 console.log("smoke-test OK: relative write target after cd");
+
+// ── Case 8: overlapping bash commands (writer command ends AFTER ours) ──
+// B starts a short command while A's long command is running; A creates a
+// file before B ends. A has not emitted/claimed yet, so the old ledger-only
+// guard could not see it and B posted A's new file. B must not claim it.
+entries2.length = 0;
+fire2("tool_execution_start", { toolName: "bash", toolCallId: "ov-b", args: { command: "true" } }, {});
+fire("tool_execution_start", { toolName: "bash", toolCallId: "ov-a", args: { command: "long-build" } }, {});
+const ovFile = join(work, "from-long-a.txt");
+writeFileSync(ovFile, "A created\n");
+fire2("tool_execution_end", { toolName: "bash", toolCallId: "ov-b" }, {});
+fire("tool_execution_end", { toolName: "bash", toolCallId: "ov-a" }, {});
+assert(!entries2.some((e) => e.type === "file_change" && e.data.path.endsWith("from-long-a.txt")),
+  "B claimed A's file created while both commands overlapped");
+const jsonlCase8 = readFileSync(join(agentDir, "file-changes", "session-test-2.jsonl"), "utf-8")
+  .trim().split("\n").map((l) => JSON.parse(l));
+assert(!jsonlCase8.some((e) => e.path.endsWith("from-long-a.txt")),
+  "overlap-created file leaked into B JSONL");
+console.log("smoke-test OK: overlapping bash commands do not cross-post created files");
+
+// ── Case 9: write tool pre-claims before the file appears ──
+// B's bash command ends after A's write tool wrote the file but before A's
+// tool_result hook records the change. A's claim-start (written before the
+// tool executes) must still stop B from claiming it.
+entries.length = 0;
+entries2.length = 0;
+fire2("tool_execution_start", { toolName: "bash", toolCallId: "tw-b", args: { command: "check" } }, {});
+fire("tool_execution_start", { toolName: "write", toolCallId: "tw-a", args: { path: "from-write-tool.txt" } }, {});
+writeFileSync(join(work, "from-write-tool.txt"), "written by A\n");
+fire2("tool_execution_end", { toolName: "bash", toolCallId: "tw-b" }, {});
+fire("tool_result", { toolName: "write", toolCallId: "tw-a", isError: false, input: { path: "from-write-tool.txt" } }, {});
+assert(!entries2.some((e) => e.type === "file_change" && e.data.path.endsWith("from-write-tool.txt")),
+  "B claimed A's write-tool file before A's tool_result");
+const jsonlCase9A = readFileSync(join(agentDir, "file-changes", "session-test.jsonl"), "utf-8")
+  .trim().split("\n").map((l) => JSON.parse(l));
+const jsonlCase9B = readFileSync(join(agentDir, "file-changes", "session-test-2.jsonl"), "utf-8")
+  .trim().split("\n").map((l) => JSON.parse(l));
+assert(jsonlCase9A.some((e) => e.path.endsWith("from-write-tool.txt")), "A's write change missing from A JSONL");
+assert(!jsonlCase9B.some((e) => e.path.endsWith("from-write-tool.txt")), "A's write leaked into B JSONL");
+console.log("smoke-test OK: write tool pre-claim blocks concurrent bash sweep");
+
+// ── Case 10: an unambiguous file change still emits after an overlap ──
+// B's command ends first (ambiguous skipped). Later A's next command is
+// alone and creates a file: it must still produce A's card (no blanket mute).
+entries.length = 0;
+fire("tool_execution_start", { toolName: "bash", toolCallId: "own-a", args: { command: "echo own > own-after-overlap.txt" } }, {});
+writeFileSync(join(work, "own-after-overlap.txt"), "own\n");
+fire("tool_execution_end", { toolName: "bash", toolCallId: "own-a" }, {});
+assert(entries.some((e) => e.type === "file_change" && e.data.path.endsWith("own-after-overlap.txt")),
+  "unambiguous change in A was suppressed");
+console.log("smoke-test OK: unambiguous bash change still emits");

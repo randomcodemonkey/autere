@@ -19,8 +19,8 @@
  *    diffs and write them to a per-session JSONL file in the pi-env
  *    (<env>/file-changes/<session-id>.jsonl) for the autere changes tab.
  */
-import { createHash } from "node:crypto";
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { appendFileSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, readSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { resizeImage } from "@earendil-works/pi-coding-agent";
 import { basename as pathBasename, extname, join, relative, resolve } from "node:path";
@@ -63,6 +63,7 @@ export default function (pi: any) {
 	let fileChangesPath: string | null = null;
 	let fileChangesCount = 0;
 	const MAX_FILE_CHANGES = 10000;
+	let sessionId = `anon-${process.pid}-${randomUUID()}`;
 
 	const ensureFileChangesDir = (envDir: string): string => {
 		const dir = join(envDir, "file-changes");
@@ -70,80 +71,190 @@ export default function (pi: any) {
 		return dir;
 	};
 
+	// ── Cross-session change ledger ──
+	// Every filetools instance of an env (all of a user's sessions) appends
+	// explicit events: tool claims before edit/write execute, changes when
+	// they are emitted, and bash command start/end windows. A bash sweep may
+	// only report a change it can attribute to its own command; changes
+	// claimed by another session or ambiguous because another bash command
+	// was running when the file changed are skipped (their cache still
+	// advances so a later sweep does not claim them).
+	const ledgerPath = join(agentDir(), "file-changes", ".changes-ledger.jsonl");
+	const LEDGER_WINDOW_MS = 2000;
+	const CLOCK_SKEW_MS = 100;
+	const TOOL_CLAIM_TTL_MS = 10 * 60 * 1000;
+	const CMD_STALE_MS = 24 * 60 * 60 * 1000;
+	const LEDGER_RETENTION_MS = 6 * 60 * 60 * 1000;
+	type PathClaim = { ts: number; mtime: number | null };
+	const pathClaims = new Map<string, PathClaim[]>();
+	const activeClaims = new Map<string, { session: string; path: string; ts: number }>();
+	const activeCmds = new Map<string, { session: string; start: number }>();
+	const completedCmds: { session: string; start: number; end: number }[] = [];
+	let ledgerOffset = 0;
+	let lastPrune = 0;
+
+	const addPathClaim = (path: string, ts: number, mtime: number | null): void => {
+		const arr = pathClaims.get(path) || [];
+		arr.push({ ts, mtime });
+		if (arr.length > 64) arr.splice(0, arr.length - 64);
+		pathClaims.set(path, arr);
+	};
+
+	const resetLedger = (): void => {
+		ledgerOffset = 0;
+		pathClaims.clear();
+		activeClaims.clear();
+		activeCmds.clear();
+		completedCmds.length = 0;
+	};
+
+	const pruneLedger = (now: number): void => {
+		if (now - lastPrune < 60_000) return;
+		lastPrune = now;
+		const cutoff = now - LEDGER_RETENTION_MS;
+		for (const [path, arr] of pathClaims) {
+			const kept = arr.filter((e) => (e.mtime !== null ? e.mtime >= cutoff : e.ts >= cutoff));
+			if (kept.length) pathClaims.set(path, kept);
+			else pathClaims.delete(path);
+		}
+		const keptCmds = completedCmds.filter((c) => c.end >= cutoff);
+		completedCmds.length = 0;
+		completedCmds.push(...keptCmds);
+		for (const [id, c] of activeClaims) if (now - c.ts > TOOL_CLAIM_TTL_MS) activeClaims.delete(id);
+		for (const [id, c] of activeCmds) if (now - c.start > CMD_STALE_MS) activeCmds.delete(id);
+	};
+
+	// Offset-based incremental reader: appends from any instance are ingested
+	// up to the last complete newline, never skipped because of a same-tick
+	// mtime or a local stat race. A truncated/rotated ledger restarts at 0.
+	const loadLedger = (): void => {
+		let fd = 0;
+		try {
+			const st = statSync(ledgerPath);
+			if (st.size < ledgerOffset) resetLedger();
+			if (st.size === ledgerOffset) return;
+			fd = openSync(ledgerPath, "r");
+			const buf = Buffer.allocUnsafe(st.size - ledgerOffset);
+			const got = readSync(fd, buf, 0, buf.length, ledgerOffset);
+			closeSync(fd);
+			fd = 0;
+			const text = buf.subarray(0, got).toString("utf-8");
+			const end = text.lastIndexOf("\n");
+			if (end < 0) return;
+			const complete = text.slice(0, end + 1);
+			ledgerOffset += Buffer.byteLength(complete, "utf-8");
+			for (const line of complete.split("\n")) {
+				if (!line.trim()) continue;
+				try {
+					const e = JSON.parse(line);
+					if (!e || typeof e !== "object") continue;
+					if (!e.kind && typeof e.path === "string") {
+						// Legacy {ts, path} rows (file mtime; deletions used emit time)
+						const ts = Number(e.ts) || 0;
+						addPathClaim(e.path, ts, e.mtime === null ? null : ts);
+						continue;
+					}
+					switch (e.kind) {
+						case "change":
+							if (typeof e.path === "string") {
+								const mtime = typeof e.mtime === "number" ? e.mtime : null;
+								addPathClaim(e.path, mtime ?? (Number(e.ts) || 0), mtime);
+							}
+							break;
+						case "claim-start":
+							if (e.id && typeof e.path === "string") activeClaims.set(e.id, { session: String(e.session || ""), path: e.path, ts: Number(e.ts) || 0 });
+							break;
+						case "claim-end":
+							if (e.id) activeClaims.delete(e.id);
+							break;
+						case "cmd-start":
+							if (e.id) activeCmds.set(e.id, { session: String(e.session || ""), start: Number(e.ts) || 0 });
+							break;
+						case "cmd-end": {
+							const c = e.id ? activeCmds.get(e.id) : undefined;
+							if (e.id) activeCmds.delete(e.id);
+							if (c) completedCmds.push({ session: c.session, start: c.start, end: Number(e.ts) || c.start });
+							break;
+						}
+					}
+				} catch {}
+			}
+		} catch {
+			if (fd) { try { closeSync(fd); } catch {} }
+		}
+	};
+
+	const appendLedger = (entry: Record<string, unknown>): void => {
+		try {
+			ensureFileChangesDir(agentDir());
+			appendFileSync(ledgerPath, JSON.stringify(entry) + "\n");
+		} catch {}
+		loadLedger();
+		pruneLedger(Date.now());
+	};
+
+	// A path claim (finalized change, active edit/write claim, or deletion
+	// observed inside our window) means this file is already someone's.
+	const pathClaimed = (path: string, at: number | null, windowStart: number, windowEnd: number): boolean => {
+		const now = Date.now();
+		for (const c of activeClaims.values()) {
+			if (c.path === path && now - c.ts < TOOL_CLAIM_TTL_MS) return true;
+		}
+		const claims = pathClaims.get(path);
+		if (!claims) return false;
+		for (const c of claims) {
+			if (at !== null) {
+				if (c.mtime !== null && Math.abs(c.mtime - at) <= LEDGER_WINDOW_MS) return true;
+			} else if (c.mtime === null && c.ts >= windowStart - LEDGER_WINDOW_MS && c.ts <= windowEnd + LEDGER_WINDOW_MS) {
+				return true;
+			}
+		}
+		return false;
+	};
+
+	// Another bash command could have produced this change when its window
+	// covers the file's mtime (or our interval for a deletion). Only the
+	// current command itself is excluded; a parallel command in the same
+	// session is just as ambiguous.
+	const commandAmbiguous = (at: number | null, windowStart: number, windowEnd: number, ownCmdId: string): boolean => {
+		const now = Date.now();
+		for (const [id, c] of activeCmds) {
+			if (id === ownCmdId) continue;
+			if (now - c.start > CMD_STALE_MS) continue;
+			if (at !== null ? c.start <= at + CLOCK_SKEW_MS : c.start <= windowEnd + CLOCK_SKEW_MS) return true;
+		}
+		for (const c of completedCmds) {
+			// A command that ended before our baseline snapshot cannot have
+			// written anything our sweep sees as changed.
+			if (c.end <= windowStart) continue;
+			if (at !== null ? (c.start <= at + CLOCK_SKEW_MS && at <= c.end) : c.start <= windowEnd) return true;
+		}
+		return false;
+	};
+
 	const writeChange = (entry: FileChangeEntry): void => {
+		const absRec = entry.path.startsWith("/") ? entry.path : join(process.cwd(), entry.path);
+		let mtimeMs: number | null = null;
+		try { mtimeMs = statSync(absRec).mtimeMs; } catch {}
+		appendLedger({
+			kind: "change", session: sessionId, path: absRec,
+			ts: mtimeMs ?? entry.ts, mtime: mtimeMs, tool: entry.tool, change: entry.change,
+		});
 		if (!fileChangesPath || fileChangesCount >= MAX_FILE_CHANGES) return;
 		try {
 			appendFileSync(fileChangesPath, JSON.stringify(entry) + "\n");
 			fileChangesCount++;
-			try {
-				const absRec = entry.path.startsWith("/") ? entry.path : join(process.cwd(), entry.path);
-				// Deleted files have no stat left — record the emit time instead
-				// (sweep guards compare against it, see skipClaimed below).
-				let mtimeMs: number;
-				try { mtimeMs = statSync(absRec).mtimeMs; } catch { mtimeMs = entry.ts; }
-				recordChangeInLedger(absRec, mtimeMs);
-			} catch {}
-
 		} catch {}
-	};
-
-	// ── Cross-session change ledger ──
-	// All filetools instances of an env (i.e. all of the user's sessions
-	// running in this workdir) append {ts, path}; a sweep diff in one
-	// session must not emit edit cards for changes another session's
-	// instance already claimed (concurrent turns would otherwise cross-post:
-	// B's stale cache sees A's edit and reports it as B's own).
-	const ledgerPath = join(agentDir(), "file-changes", ".changes-ledger.jsonl");
-	const ledgerSeen = new Map<string, number>();
-	let ledgerMtimeMs = 0;
-	let ledgerSize = -1;
-	const LEDGER_WINDOW_MS = 2000;
-	const loadLedger = (): void => {
-		// Rare reads: the file only changes via writeChange; reload it when
-		// its mtime moved. Size is part of the check because an append in
-		// the same timestamp tick keeps the mtime identical - the claim
-		// would otherwise be invisible and got cross-posted.
-		// ponytail: reads the whole file; tail-truncate the
-		// ledger if envs with very long sessions ever grow it big.
-		try {
-			const st = statSync(ledgerPath);
-			if (st.mtimeMs !== ledgerMtimeMs || st.size !== ledgerSize) {
-				ledgerMtimeMs = st.mtimeMs;
-				ledgerSize = st.size;
-				ledgerSeen.clear();
-				for (const line of readFileSync(ledgerPath, "utf-8").split("\n")) {
-					if (!line.trim()) continue;
-					try {
-						const e = JSON.parse(line);
-						ledgerSeen.set(e.path, e.ts);
-					} catch {}
-				}
-			}
-		} catch {}
-	};
-	const recordChangeInLedger = (path: string, mtimeMs: number): void => {
-		try {
-			appendFileSync(ledgerPath, JSON.stringify({ ts: mtimeMs, path }) + "\n");
-			ledgerSeen.set(path, mtimeMs);
-			try {
-				const st = statSync(ledgerPath);
-				ledgerMtimeMs = st.mtimeMs;
-				ledgerSize = st.size;
-			} catch { ledgerMtimeMs = 0; ledgerSize = -1; }
-		} catch {}
-	};
-	// Another session reported a change to `path` at ~this file's mtime?
-	const ledgerHasRecentEntry = (path: string, mtimeMs: number): boolean => {
-		const seen = ledgerSeen.get(path);
-		return seen !== undefined && mtimeMs - seen < LEDGER_WINDOW_MS && mtimeMs - seen > -LEDGER_WINDOW_MS;
 	};
 
 	pi.on("session_start", (_event: any, ctx: any) => {
 		try {
 			const sf = ctx.sessionManager?.getSessionFile();
 			if (sf) {
+				const base = pathBasename(sf, ".jsonl");
+				sessionId = base;
 				const dir = ensureFileChangesDir(agentDir());
-				fileChangesPath = join(dir, `${pathBasename(sf, ".jsonl")}.jsonl`);
+				fileChangesPath = join(dir, `${base}.jsonl`);
 				fileChangesCount = 0;
 			}
 		} catch {}
@@ -163,12 +274,12 @@ export default function (pi: any) {
 	const MAX_DIFF_LINES = 400;
 	const contentCache = new Map<string, { mtimeMs: number; size: number; content: string }>();
 	let cacheBytes = 0;
-	const bashSnapshots = new Map<string, { stats: Map<string, { mtimeMs: number; size: number }>; candidates: Map<string, string | null> }>();
+	const bashSnapshots = new Map<string, { stats: Map<string, { mtimeMs: number; size: number }>; candidates: Map<string, string | null>; roots: string[]; truncated: boolean; at: number; cmdId: string }>();
 	// Pre-content snapshots for edit/write: the cwd cache skips dot-dirs, so
 	// without this every edit outside the tree (e.g. ~/.pi) misclassifies as
 	// "created". Keyed by toolCallId, consumed in tool_result on success AND
 	// failure; size-capped at insert so lost result events can't leak.
-	const pendingToolSnapshots = new Map<string, { old: string | null; existed: boolean }>();
+	const pendingToolSnapshots = new Map<string, { old: string | null; existed: boolean; claimId?: string; abs?: string }>();
 	const SNAPSHOT_CAP = 32;
 	const putSnapshot = (map: Map<string, any>, id: string, value: any): void => {
 		while (map.size >= SNAPSHOT_CAP) map.delete(map.keys().next().value);
@@ -312,7 +423,7 @@ export default function (pi: any) {
 
 	// Chat edit cards cap per bash command (a git pull can change hundreds of
 	// files); the file-changes JSONL (autere edits tab) always records all
-	const emitFileChanges = (snap: { stats: Map<string, { mtimeMs: number; size: number }>; candidates: Map<string, string | null>; roots: string[]; truncated: boolean }): void => {
+	const emitFileChanges = (snap: { stats: Map<string, { mtimeMs: number; size: number }>; candidates: Map<string, string | null>; roots: string[]; truncated: boolean; at: number; cmdId: string }): void => {
 		// 1) Explicit write targets from the command text (anywhere on disk)
 		let changed = 0;
 		let chatShown = 0;
@@ -337,20 +448,17 @@ export default function (pi: any) {
 			}
 			updateCache(path, newContent);
 		};
-		// Cross-session guard: when some OTHER filetools instance of this env
-		// already emitted a change for a file at ~this mtime, it was that
-		// session's turn, not ours - never post it here (no chat card, no own
-		// JSONL record). It applies to EVERY change kind: a file another
-		// session created (or deleted) inside our command window has no
-		// baseline stat to compare, so a missing `before` entry says nothing
-		// about which session wrote it.
+		const windowStart = snap.at;
+		const windowEnd = Date.now();
 		loadLedger();
-		const skipClaimed = (path: string, at: number): boolean => ledgerHasRecentEntry(path, at);
+		const skipClaimed = (path: string, at: number | null): boolean =>
+			pathClaimed(path, at, windowStart, windowEnd) ||
+			commandAmbiguous(at, windowStart, windowEnd, snap.cmdId);
 		for (const [path, oldContent] of snap.candidates) {
 			let newContent: string | null = null;
-			let mtimeMs = 0;
+			let mtimeMs: number | null = null;
 			try { const st = statSync(path); mtimeMs = st.mtimeMs; newContent = readText(path, st.size); } catch {}
-			if (mtimeMs && skipClaimed(path, mtimeMs)) continue;
+			if (skipClaimed(path, mtimeMs)) { updateCache(path, newContent); continue; }
 			emit(path, oldContent ?? contentCache.get(path)?.content, newContent, oldContent !== undefined || contentCache.has(path), "bash");
 		}
 		// 2) Sweep the cwd tree (and every cd'd-into tree) for changes the
@@ -372,12 +480,12 @@ export default function (pi: any) {
 			// rewrite can land in the same filesystem clock tick (tmpfs does
 			// this), so a freshly stamped file is verified by content instead.
 			if (b && a && b.mtimeMs === a.mtimeMs && b.size === a.size && a.mtimeMs < snap.at - 2000) continue;
-			// Claimed by another session (deletions compare the baseline mtime,
-			// there is no post stat left): keep our cache consistent with the
-			// file so a later command diffs against what is actually on disk.
-			if (skipClaimed(path, a ? a.mtimeMs : b!.mtimeMs)) {
+			// Claimed elsewhere, or ambiguous because another command was
+			// running at the change time. Keep our cache consistent with what
+			// is actually on disk so a later command does not claim it.
+			if (skipClaimed(path, a ? a.mtimeMs : null)) {
 				if (a) updateCache(path, readText(path, a.size));
-				else contentCache.delete(path);
+				else updateCache(path, null);
 				continue;
 			}
 			let newContent: string | null = null;
@@ -401,7 +509,14 @@ export default function (pi: any) {
 				let old: string | null = null;
 				let existed = false;
 				try { statSync(abs); existed = true; old = readText(abs, statSync(abs).size); } catch {}
-				putSnapshot(pendingToolSnapshots, event.toolCallId, { old, existed });
+				let claimId: string | undefined;
+				if (!isIgnored(abs)) {
+					claimId = `${sessionId}:${event.toolCallId}`;
+					// Claim BEFORE the tool writes the file: a concurrent bash
+					// sweep in another session can already see the change.
+					appendLedger({ kind: "claim-start", id: claimId, session: sessionId, path: abs, ts: Date.now() });
+				}
+				putSnapshot(pendingToolSnapshots, event.toolCallId, { old, existed, claimId, abs });
 			}
 		}
 		if (event.toolName === "bash" && event.toolCallId) {
@@ -429,19 +544,39 @@ export default function (pi: any) {
 			for (const p of candidatePaths(String(event.args?.command || ""))) {
 				try { candidates.set(p, readText(p, statSync(p).size)); } catch { candidates.set(p, null); }
 			}
-			putSnapshot(bashSnapshots, event.toolCallId, { stats, candidates, roots, truncated, at: Date.now() });
+			const at = Date.now();
+			const cmdId = `${sessionId}:${event.toolCallId}`;
+			putSnapshot(bashSnapshots, event.toolCallId, { stats, candidates, roots, truncated, at, cmdId });
+			appendLedger({ kind: "cmd-start", id: cmdId, session: sessionId, ts: at });
 		}
 	});
 	pi.on("tool_execution_end", (event: any) => {
+		if (event.toolName === "edit" || event.toolName === "write") {
+			// Defense in depth: if a result hook was skipped (e.g. an aborted
+			// parallel call), release the pre-claim so it cannot linger.
+			const snap = pendingToolSnapshots.get(event.toolCallId);
+			if (snap) {
+				pendingToolSnapshots.delete(event.toolCallId);
+				if (snap.claimId) {
+					appendLedger({ kind: "claim-end", id: snap.claimId, session: sessionId, path: snap.abs, ts: Date.now(), ok: false, mtime: null });
+				}
+			}
+			return;
+		}
 		if (event.toolName !== "bash") return;
 		const snap = bashSnapshots.get(event.toolCallId);
 		bashSnapshots.delete(event.toolCallId);
-		if (snap) emitFileChanges(snap);
+		if (!snap) return;
+		try {
+			emitFileChanges(snap);
+		} finally {
+			appendLedger({ kind: "cmd-end", id: snap.cmdId, session: sessionId, ts: Date.now() });
+		}
 	});
 
 	// ── Edit/write tool tracking: diff against cached content ──
-	const trackToolChange = (toolName: string, input: any, snap?: { old: string | null; existed: boolean }): void => {
-		if (!fileChangesPath || !input) return;
+	const trackToolChange = (toolName: string, input: any, snap?: { old: string | null; existed: boolean; claimId?: string; abs?: string }): void => {
+		if (!input) return;
 		try {
 			const filePath = input.path;
 			if (!filePath || typeof filePath !== "string") return;
@@ -534,6 +669,14 @@ export default function (pi: any) {
 			const snap = pendingToolSnapshots.get(event.toolCallId);
 			pendingToolSnapshots.delete(event.toolCallId);
 			if (!event.isError) trackToolChange(event.toolName, event.input, snap);
+			if (snap?.claimId) {
+				let mtime: number | null = null;
+				if (!event.isError) { try { mtime = statSync(snap.abs!).mtimeMs; } catch {} }
+				appendLedger({
+					kind: "claim-end", id: snap.claimId, session: sessionId,
+					path: snap.abs, ts: Date.now(), ok: !event.isError, mtime,
+				});
+			}
 		}
 
 		// Cap image blocks in tool results (e.g. built-in read returns up to
