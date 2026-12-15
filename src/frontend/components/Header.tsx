@@ -125,18 +125,22 @@ export const Header: React.FC<HeaderProps> = ({
     : SESSION_TAB_LIMIT_DEFAULT;
   const tabs = useMemo(() => {
     if (availableTabs.length === 0) return [];
-    const pinned = availableTabs.filter((s) => pinnedSet.has(s.sessionFile)).sort((a, b) =>
-      (a.sessionName || a.id).localeCompare(b.sessionName || b.id, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id));
-    const running = availableTabs.filter((s) => s.active && !pinnedSet.has(s.sessionFile));
-    const idle = availableTabs.filter((s) => !s.active && !pinnedSet.has(s.sessionFile));
+    const byName = (a: SessionInfo, b: SessionInfo) =>
+      (a.sessionName || a.id).localeCompare(b.sessionName || b.id, undefined, { sensitivity: 'base' }) || a.id.localeCompare(b.id);
+    const pinned = availableTabs.filter((s) => pinnedSet.has(s.sessionFile)).sort(byName);
+    const active = availableTabs.filter((s) => s.active && !pinnedSet.has(s.sessionFile)).sort(byName);
+    const inactive = availableTabs
+      .filter((s) => !s.active && !pinnedSet.has(s.sessionFile))
+      .sort((a, b) => b.lastActivity - a.lastActivity || byName(a, b));
     const remaining = Math.max(0, tabCap - pinned.length);
-    const recent = [...running.slice(0, remaining), ...idle.slice(0, Math.max(0, remaining - running.length))];
+    const activeShown = active.slice(0, remaining);
+    const inactiveShown = inactive.slice(0, Math.max(0, remaining - activeShown.length));
+    const recent = [...activeShown, ...inactiveShown];
     const isSelected = (s: SessionInfo) => s === selectedEntry || s.id === sessionId || !!sessionId?.startsWith(s.id);
     if (sessionId && !pinned.some(isSelected) && !recent.some(isSelected)) {
       if (recent.length >= remaining && recent.length > 0) recent[recent.length - 1] = selectedEntry;
       else recent.push(selectedEntry);
     }
-    recent.sort((a, b) => b.lastActivity - a.lastActivity || (a.sessionName || a.id).localeCompare(b.sessionName || b.id));
     return [...pinned, ...recent];
   }, [availableTabs, selectedEntry, sessionId, tabCap, pinnedSet]);
 

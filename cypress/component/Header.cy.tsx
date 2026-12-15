@@ -263,7 +263,7 @@ describe('Header running-session tabs', () => {
 });
 
 describe('Header session tabs: membership stable, selected stays in place', () => {
-  it('orders tabs by most recent activity, selected marked in place', () => {
+  it('orders active sessions alphabetically, selected marked in place', () => {
     cy.viewport(375, 667);
     mount({
       sessionId: 'older',
@@ -325,18 +325,19 @@ describe('Header session tabs: name-matched reheaded sessions + room for extra',
 });
 
 describe('Header session tabs: idle padding below the cap', () => {
-  it('pads with the most recent idle sessions when fewer than 5 running', () => {
+  it('shows active sessions alphabetically, then the most recent inactive sessions', () => {
     const sessions = [
-      mk('r1', 'run-a'), mk('r2', 'run-b'),
-      mk('i1', 'idle-1', { active: false }), mk('i2', 'idle-2', { active: false }), mk('i3', 'idle-3', { active: false }),
+      mk('r1', 'run-b', { lastActivity: 1 }), mk('r2', 'run-a', { lastActivity: 2 }),
+      mk('i1', 'idle-1', { active: false, lastActivity: 10 }), mk('i2', 'idle-2', { active: false, lastActivity: 30 }),
+      mk('i3', 'idle-3', { active: false, lastActivity: 20 }),
     ];
-    mount({ sessionId: 'r1', sessionName: 'run-a', runningSessions: sessions as any });
+    mount({ sessionId: 'r1', sessionName: 'run-b', runningSessions: sessions as any });
     cy.get('.session-tabs > .session-tab-item').then(($c) => {
       const labels = Array.from($c).map((el) => (el.querySelector('.chrome-tab-text')?.textContent || '').trim());
-      expect(labels).to.deep.eq(['idle-1', 'idle-2', 'idle-3', 'run-a', 'run-b']);
-      expect($c[3].classList.contains('is-active')).to.eq(true);
-      expect($c[0].querySelector('.connection-dot')?.className).to.contain('dot-gray');
-      expect($c[4].querySelector('.connection-dot')?.className).to.contain('dot-amber');
+      expect(labels).to.deep.eq(['run-a', 'run-b', 'idle-2', 'idle-3', 'idle-1']);
+      expect($c[0].querySelector('.connection-dot')?.className).to.contain('dot-amber');
+      expect($c[1].classList.contains('is-active')).to.eq(true);
+      expect($c[2].querySelector('.connection-dot')?.className).to.contain('dot-gray');
     });
   });
 });
