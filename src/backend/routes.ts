@@ -57,16 +57,27 @@ async function loadSearchHistory(sessionFile: string): Promise<{ entries: any[];
   return entry;
 }
 
-// Incremental reader for the append-only file-changes JSONL.
-const fileChangesCache = new Map<string, { mtimeMs: number; size: number; offset: number; entries: any[] }>();
+// Incremental reader for the append-only file-changes JSONL. A rewrite or
+// replacement resets the cache: inode + the 64 bytes before the old offset
+// must still match before new bytes are treated as an append.
+const fileChangesCache = new Map<string, { ino: number; mtimeMs: number; size: number; offset: number; tail: Buffer; entries: any[] }>();
 const FILE_CHANGES_CACHE_MAX = 100;
 
 async function readFileChangesJsonl(filePath: string): Promise<any[] | null> {
   const st = await fsp.stat(filePath).catch(() => null);
   if (!st) { fileChangesCache.delete(filePath); return null; }
   let cached = fileChangesCache.get(filePath);
-  if (!cached || st.size < cached.offset || (st.size === cached.offset && st.mtimeMs !== cached.mtimeMs)) {
-    cached = { mtimeMs: st.mtimeMs, size: st.size, offset: 0, entries: [] };
+  let reset = !cached || cached.ino !== st.ino || st.size < cached.offset
+    || (st.size === cached.offset && st.mtimeMs !== cached.mtimeMs);
+  if (!reset && cached && st.size > cached.offset && cached.offset > 0) {
+    const len = Math.min(cached.offset, 64);
+    const tailBuf = Buffer.alloc(len);
+    const fh = await fsp.open(filePath, 'r');
+    try { await fh.read(tailBuf, 0, len, cached.offset - len); } finally { await fh.close(); }
+    if (!tailBuf.equals(cached.tail)) reset = true;
+  }
+  if (reset || !cached) {
+    cached = { ino: st.ino, mtimeMs: st.mtimeMs, size: st.size, offset: 0, tail: Buffer.alloc(0), entries: [] };
   }
   if (st.size > cached.offset) {
     const fh = await fsp.open(filePath, 'r');
@@ -82,20 +93,19 @@ async function readFileChangesJsonl(filePath: string): Promise<any[] | null> {
           if (!line.trim()) continue;
           try { cached.entries.push(JSON.parse(line)); } catch {}
         }
-        cached.offset += Buffer.byteLength(complete, 'utf-8');
+        const completeBytes = Buffer.byteLength(complete, 'utf-8');
+        const chunk = buf.subarray(0, completeBytes);
+        cached.offset += completeBytes;
+        cached.tail = Buffer.from(chunk.length >= 64 ? chunk.subarray(chunk.length - 64) : Buffer.concat([cached.tail, chunk]).subarray(-64));
       }
     } finally { await fh.close(); }
   }
   cached.mtimeMs = st.mtimeMs;
   cached.size = st.size;
-  if (!fileChangesCache.has(filePath)) {
-    if (fileChangesCache.size >= FILE_CHANGES_CACHE_MAX) {
-      fileChangesCache.delete(fileChangesCache.keys().next().value!);
-    }
-    fileChangesCache.set(filePath, cached);
-  } else {
-    fileChangesCache.set(filePath, cached);
+  if (!fileChangesCache.has(filePath) && fileChangesCache.size >= FILE_CHANGES_CACHE_MAX) {
+    fileChangesCache.delete(fileChangesCache.keys().next().value!);
   }
+  fileChangesCache.set(filePath, cached);
   return cached.entries;
 }
 import { getUser, getUserRole, hasRole, verifyCredentials, checkAuth, requireAuth, authenticateOidc, isOidcAuthenticated, generateToken, addAuthToken, removeAuthToken, removeUserTokens, saveAuthTokens, getAuthEnabled, getAuthTokenExpiry, getTokenFromRequest, setLastSession, getLastSession, isRegisteredUser, userMustChangePassword, listApiTokens, createApiToken, deleteApiToken, getImpersonation, createImpersonation, stopImpersonation, IMPERSONATION_MAX_MS } from './auth.js';

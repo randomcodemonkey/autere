@@ -329,7 +329,6 @@ export class ProcessManager {
 
   /** Terminate every process of a user (user deleted / shutdown) */
   async terminateByUser(user: string): Promise<void> {
-    this.sessionsDiskCache.delete(user);
     spawnOptsCache.delete(user);
     const map = this.sessions.get(user);
     if (!map) return;
@@ -477,17 +476,9 @@ export class ProcessManager {
   }
 
 
-  private sessionsDiskCache = new Map<string, { at: number; list: SessionInfo[] }>();
-  private static readonly SESSIONS_DISK_TTL_MS = 250;
-
   readSessionsForUser(user: string): SessionInfo[] {
-    const cached = this.sessionsDiskCache.get(user);
-    if (cached && Date.now() - cached.at < ProcessManager.SESSIONS_DISK_TTL_MS) {
-      return cached.list.map((s) => ({ ...s }));
-    }
     const fresh = readSessions(user);
     for (const s of fresh) this.pruneSynthetic(user, s.sessionFile);
-    this.sessionsDiskCache.set(user, { at: Date.now(), list: fresh.map((s) => ({ ...s })) });
     return fresh;
   }
 }
