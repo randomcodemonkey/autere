@@ -14,6 +14,7 @@ import { log } from './logger.js';
 import type { SessionInfo } from './types.js';
 import { readFileSync, statSync, writeFileSync } from 'fs';
 import { join } from 'path';
+import { randomUUID } from 'crypto';
 
 /** Spawn opts persisted per session file (in the user's pi env) so pi
  *  respawns (settings save, session restart, full autere restart) rebuild
@@ -137,8 +138,10 @@ export class ProcessManager {
     }
 
     // Concurrent callers (e.g. two tabs bootstrapping the same session) must
-    // share one spawn — otherwise two pi processes race for the session.
-    const k = `${user}::${sessionFile || 'new'}`;
+    // share one spawn — otherwise two pi processes race for the session. A
+    // brand-new session has no identity yet, so every caller gets its own key
+    // (two New Session requests must create two sessions, not share one).
+    const k = sessionFile ? `${user}::${sessionFile}` : `${user}::new::${randomUUID()}`;
     const inFlight = this.starting.get(k);
     if (inFlight) return inFlight;
 
@@ -197,10 +200,16 @@ export class ProcessManager {
         // that is wedged (hung upstream), start() must not hold the in-flight
         // spawn lock forever (every later getOrCreate for the session would
         // hang with it). Kill the straggler and fail fast instead.
+        let watchdog: ReturnType<typeof setTimeout> | undefined;
         const timeout = new Promise<never>((_, reject) => {
-          setTimeout(() => reject(new Error('pi RPC startup timeout (60s) — provider may be wedged')), 90_000);
+          watchdog = setTimeout(() => reject(new Error('pi RPC startup timeout (90s) — provider may be wedged')), 90_000);
+          watchdog.unref?.();
         });
-        await Promise.race([session.start(), timeout]);
+        try {
+          await Promise.race([session.start(), timeout]);
+        } finally {
+          if (watchdog) clearTimeout(watchdog);
+        }
 
         // pi restores the session's own model_change; if that failed (provider
         // auth unavailable) or the file disagrees, reapply the persisted model.
@@ -232,9 +241,8 @@ export class ProcessManager {
         map = new Map();
         this.sessions.set(user, map);
       }
-      // Fresh spawn: file pi's session under its resolved session file. A
-      // concurrent same-key 'new' caller may already have filed an entry —
-      // keep the first (shared via the starting promise) and drop the dupe.
+      // Fresh spawn: file pi's session under its resolved session file;
+      // keep the first entry if an older process already holds it.
       const resolvedFile = session.routedSessionFile();
       if (resolvedFile) {
         // Pin the model every session starts with, so a later respawn keeps
@@ -321,6 +329,8 @@ export class ProcessManager {
 
   /** Terminate every process of a user (user deleted / shutdown) */
   async terminateByUser(user: string): Promise<void> {
+    this.sessionsDiskCache.delete(user);
+    spawnOptsCache.delete(user);
     const map = this.sessions.get(user);
     if (!map) return;
     this.sessions.delete(user);
@@ -442,6 +452,7 @@ export class ProcessManager {
   listSessions(user: string, viewed: Set<string | null>): SessionInfo[] {
     const map = this.sessions.get(user);
     const sessions = this.refreshSessions(user, viewed);
+    const savedOpts = loadSpawnOpts(user);
     for (const s of sessions) {
       const session = map?.get(s.sessionFile);
       // isRunning check: a pi process that died (crash/OOM) must not keep
@@ -452,7 +463,7 @@ export class ProcessManager {
       s.compacting = running && session!.state.sessionState.compacting;
       // Spawn opts supply the workdirs (live process takes precedence) —
       // the Sessions view edits them for the current session.
-      const savedDirs = running ? [] : (spawnOpts(user, s.sessionFile).workdirs ?? []);
+      const savedDirs = running ? [] : (savedOpts[s.sessionFile]?.workdirs ?? []);
       s.workdirs = running
         ? (session!.rpc.getWorkdirs().length ? session!.rpc.getWorkdirs() : undefined)
         : (savedDirs.length ? [...savedDirs] : undefined);
@@ -466,9 +477,17 @@ export class ProcessManager {
   }
 
 
+  private sessionsDiskCache = new Map<string, { at: number; list: SessionInfo[] }>();
+  private static readonly SESSIONS_DISK_TTL_MS = 250;
+
   readSessionsForUser(user: string): SessionInfo[] {
+    const cached = this.sessionsDiskCache.get(user);
+    if (cached && Date.now() - cached.at < ProcessManager.SESSIONS_DISK_TTL_MS) {
+      return cached.list.map((s) => ({ ...s }));
+    }
     const fresh = readSessions(user);
     for (const s of fresh) this.pruneSynthetic(user, s.sessionFile);
+    this.sessionsDiskCache.set(user, { at: Date.now(), list: fresh.map((s) => ({ ...s })) });
     return fresh;
   }
 }

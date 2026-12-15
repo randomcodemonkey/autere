@@ -138,6 +138,7 @@ interface UsageAgg {
 interface UsageCache { mtimeMs: number; size: number; agg: UsageAgg }
 
 const usageCache = new Map<string, UsageCache>();
+const USAGE_CACHE_MAX = 2000;
 
 const emptyTotals = (): UsageTotals => ({ input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 const emptyAgg = (): UsageAgg => ({ tokens: emptyTotals(), messageCount: 0, requestCount: 0, billable: new Map(), offset: 0 });
@@ -209,13 +210,14 @@ export function readSessionUsage(
     cost: 0,
   };
   try {
-    if (!existsSync(sessionFile)) return stats;
+    if (!existsSync(sessionFile)) { usageCache.delete(sessionFile); return stats; }
     const st = statSync(sessionFile);
     let cached = usageCache.get(sessionFile);
     // First read, a truncated file or a same-size rewrite: start over. Appends
     // (the only normal growth) keep the aggregate and parse the new bytes.
     if (!cached || st.size < cached.size || (st.size === cached.size && st.mtimeMs !== cached.mtimeMs)) {
       cached = { mtimeMs: st.mtimeMs, size: st.size, agg: emptyAgg() };
+      if (usageCache.size >= USAGE_CACHE_MAX) usageCache.delete(usageCache.keys().next().value!);
       usageCache.set(sessionFile, cached);
     }
     if (st.size > cached.agg.offset) {

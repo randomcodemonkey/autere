@@ -269,11 +269,8 @@ export function createUser(input: {
   return null;
 }
 
-/**
- * Update a user (role / allowedDirs / optional new password). The actor
- * (requesting admin) enables self-protection rules. Returns error or null.
- */
-export async function updateUser(actor: string, username: string, patch: {
+/** Update a user (role / allowedDirs / optional new password). Returns error or null. */
+export async function updateUser(username: string, patch: {
   role?: unknown; allowedDirs?: unknown; password?: unknown; mustChangePassword?: unknown;
   mountDockerSocket?: unknown;
 }): Promise<string | null> {

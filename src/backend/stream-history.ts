@@ -10,6 +10,7 @@
  */
 
 import { existsSync, openSync, readSync, closeSync, readFileSync, statSync } from 'fs';
+import { readFile as readFileAsync } from 'fs/promises';
 
 // ── rm command detection ──
 
@@ -127,19 +128,18 @@ export function formatToolResult(
  * `{ type: 'message', message: {...}, timestamp?: string }`.
  */
 export function readMessageEntries(sessionFile: string, limit: number = 100): any[] {
-  try {
-    const content = readFileSync(sessionFile, 'utf-8');
-    const lines = content.split('\n').filter(Boolean);
-    const messages: any[] = [];
-    // Read from end (most recent) up to limit
-    for (let i = lines.length - 1; i >= 0 && messages.length < limit; i--) {
-      try {
-        const obj = JSON.parse(lines[i]);
-        if (obj.type === 'message' && obj.message) messages.unshift(obj);
-      } catch {}
-    }
-    return messages;
-  } catch { return []; }
+  return readTailMessageEntries(sessionFile, limit)
+    .filter((e) => e.type === 'message' && e.message)
+    .slice(-limit);
+}
+
+/** Model id of the most recent assistant message in raw session entries. */
+export function lastAssistantModel(entries: any[]): string | null {
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const m: any = entries[i]?.message;
+    if (m?.role === 'assistant' && m.model) return String(m.model);
+  }
+  return null;
 }
 
 /** Keep only what the history builder consumes (messages + custom cards). */
@@ -163,6 +163,11 @@ function entriesFromText(content: string): any[] {
  */
 export function readAllMessageEntries(sessionFile: string): any[] {
   try { return entriesFromText(readFileSync(sessionFile, 'utf-8')); } catch { return []; }
+}
+
+/** Async variant for request handlers: keeps the event loop free while reading. */
+export async function readAllMessageEntriesAsync(sessionFile: string): Promise<any[]> {
+  try { return entriesFromText(await readFileAsync(sessionFile, 'utf-8')); } catch { return []; }
 }
 
 const RM_SNAPSHOT_BYTES = 64 * 1024;
@@ -195,6 +200,29 @@ export function readTailMessageEntries(sessionFile: string, limit: number): any[
       if (enough || len >= size || len >= TAIL_MAX_BYTES) return entries;
       window *= 2;
     }
+  } catch { return []; }
+}
+
+/** Async variant for request handlers (no event-loop blocking on disk I/O). */
+export async function readTailMessageEntriesAsync(sessionFile: string, limit: number): Promise<any[]> {
+  try {
+    const { open } = await import('fs/promises');
+    const handle = await open(sessionFile, 'r');
+    try {
+      const { size } = await handle.stat();
+      let window = Math.max(TAIL_START_BYTES, limit * 64 * 1024);
+      for (;;) {
+        const len = Math.min(size, window);
+        const buf = Buffer.alloc(len);
+        const { bytesRead } = await handle.read(buf, 0, len, size - len);
+        let text = buf.subarray(0, bytesRead).toString('utf-8');
+        if (len < size) text = text.slice(text.indexOf('\n') + 1);
+        const entries = entriesFromText(text);
+        const enough = entries.filter((e) => e.type === 'message').length >= limit * 2;
+        if (enough || len >= size || len >= TAIL_MAX_BYTES) return entries;
+        window *= 2;
+      }
+    } finally { await handle.close(); }
   } catch { return []; }
 }
 
@@ -415,7 +443,3 @@ export function splitImageEntry(e: any): any[] {
   };
   return hasBody ? [rest, imageEntry] : [imageEntry];
 }
-
-// ── Deduplication ──
-
-export { dedupHistory } from '../shared/format.js';

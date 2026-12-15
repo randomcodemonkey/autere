@@ -120,7 +120,10 @@ function writeRunRecord(user: string, record: TaskRunLog): void {
   writeAtomic(runSummaryFile(user, record.taskId, record.runId), summaryJson);
   // Only in-flight runs need the memo; a finished record never changes again.
   if (record.status === 'running') writtenSummaries.set(record.runId, summaryJson);
-  else writtenSummaries.delete(record.runId);
+  else {
+    writtenSummaries.delete(record.runId);
+    pruneTaskRuns(user, record.taskId);
+  }
 }
 
 // ── Task store (per-user JSON files) ──
@@ -191,6 +194,16 @@ export function deleteTask(user: string, taskId: string): boolean {
 
 // ── Run records ──
 
+const MAX_RUNS_PER_TASK = 200;
+
+function readRunRecordSummary(user: string, taskId: string, runId: string, fullFile: string): TaskRunRecord | null {
+  const summary = runSummaryFile(user, taskId, runId);
+  const file = existsSync(summary) ? summary : fullFile;
+  const record = JSON.parse(readFileSync(file, 'utf-8')) as TaskRunRecord;
+  const { taskName, trigger, startedAt, finishedAt, status, error } = record;
+  return { runId, taskId, taskName, trigger, startedAt, finishedAt, status, error };
+}
+
 /** List run records for a user (optionally for one task), newest first.
  *  Reads the small summary sidecar; a run written before summaries existed
  *  falls back to parsing its full record. */
@@ -208,11 +221,8 @@ export function listRuns(user: string, taskId?: string, limit = 100): TaskRunRec
         if (!f.endsWith('.json') || f.endsWith(SUMMARY_SUFFIX)) continue;
         const runId = f.slice(0, -'.json'.length);
         try {
-          const summary = runSummaryFile(user, t, runId);
-          const file = existsSync(summary) ? summary : join(dir, f);
-          const record = JSON.parse(readFileSync(file, 'utf-8')) as TaskRunRecord;
-          const { taskName, trigger, startedAt, finishedAt, status, error } = record;
-          out.push({ runId, taskId: t, taskName, trigger, startedAt, finishedAt, status, error });
+          const record = readRunRecordSummary(user, t, runId, join(dir, f));
+          if (record) out.push(record);
         } catch (err) {
           log.scheduler.error(`Failed to read run file ${t}/${f}:`, err);
         }
@@ -223,6 +233,67 @@ export function listRuns(user: string, taskId?: string, limit = 100): TaskRunRec
   }
   out.sort((a, b) => b.startedAt - a.startedAt);
   return out.slice(0, limit);
+}
+
+/** List the newest `limit` runs plus each task's latest without parsing the
+ *  entire history (run ids are timestamp-prefixed and sort newest-first). */
+export function listRecentRuns(user: string, limit = 50): TaskRunRecord[] {
+  const base = userRunsDir(user);
+  const entries: { taskId: string; runId: string; file: string }[] = [];
+  try {
+    if (!existsSync(base)) return [];
+    for (const t of readdirSync(base)) {
+      if (!isSafeId(t)) continue;
+      const dir = join(base, t);
+      let names: string[];
+      try { names = readdirSync(dir); } catch { continue; }
+      for (const f of names) {
+        if (!f.endsWith('.json') || f.endsWith(SUMMARY_SUFFIX)) continue;
+        entries.push({ taskId: t, runId: f.slice(0, -'.json'.length), file: join(dir, f) });
+      }
+    }
+  } catch (err) {
+    log.scheduler.error(`Failed to list runs for "${user}":`, err);
+    return [];
+  }
+  entries.sort((a, b) => b.runId.localeCompare(a.runId));
+  const picked = new Map<string, { taskId: string; runId: string; file: string }>();
+  for (const e of entries.slice(0, limit)) picked.set(`${e.taskId}\0${e.runId}`, e);
+  const seenTasks = new Set<string>();
+  for (const e of entries) {
+    if (seenTasks.has(e.taskId)) continue;
+    seenTasks.add(e.taskId);
+    picked.set(`${e.taskId}\0${e.runId}`, e);
+  }
+  const out: TaskRunRecord[] = [];
+  for (const e of picked.values()) {
+    try {
+      const record = readRunRecordSummary(user, e.taskId, e.runId, e.file);
+      if (record) out.push(record);
+    } catch (err) {
+      log.scheduler.error(`Failed to read run file ${e.taskId}/${e.runId}:`, err);
+    }
+  }
+  return out.sort((a, b) => b.startedAt - a.startedAt);
+}
+
+function pruneTaskRuns(user: string, taskId: string): void {
+  const dir = join(userRunsDir(user), taskId);
+  let names: string[];
+  try { names = readdirSync(dir); } catch { return; }
+  const runIds = names
+    .filter((f) => f.endsWith('.json') && !f.endsWith(SUMMARY_SUFFIX))
+    .map((f) => f.slice(0, -'.json'.length))
+    .sort((a, b) => b.localeCompare(a));
+  for (const runId of runIds.slice(MAX_RUNS_PER_TASK)) {
+    try {
+      rmSync(runFile(user, taskId, runId), { force: true });
+      rmSync(runSummaryFile(user, taskId, runId), { force: true });
+      writtenSummaries.delete(runId);
+    } catch (err) {
+      log.scheduler.error(`Failed to prune old run ${taskId}/${runId}:`, err);
+    }
+  }
 }
 
 /** Keep the newest `limit` runs, but never drop a task's latest run just

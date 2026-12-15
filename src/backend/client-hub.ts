@@ -136,17 +136,9 @@ export function deliverToSession(user: string, sessionFile: string | null, data:
   const bindings = userBindings(user);
   if (!streams) return;
   const msg = `data: ${JSON.stringify(data)}\n\n`;
-  let matched = 0;
   for (const [clientId, res] of streams) {
     if (bindings.get(clientId) !== sessionFile) continue;
-    matched++;
     writeFrame(res, msg, clientId, streams);
-  }
-  // Signature of a silently lost event: clients are connected but none of
-  // their bindings match the emitting session (bindings keep stale tab ids
-  // forever — dump only counts here).
-  if (matched === 0 && streams.size > 0) {
-    log.userSession.debug(`[hub] DROPPED type=${(data as any)?.type} session=${sessionFile} streams=${streams.size} bound=${bindings.size}`);
   }
 }
 

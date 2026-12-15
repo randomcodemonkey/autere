@@ -10,7 +10,7 @@
  *                         never substring)
  * - '.git' is always ignored at any depth, entry or not.
  *
- * extras/pi-filetools imports this exact function for chat edit cards and
+ * extras/pi-filetools keeps a standalone copy of this matcher for chat edit cards and
  * the file-changes JSONL; the backend reuses it when reading that JSONL
  * (retroactive filtering of rows recorded before the setting existed).
  */

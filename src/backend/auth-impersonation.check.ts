@@ -84,10 +84,10 @@ assert.equal(getImpersonation(req({ 'autere-token': 'admin-token-2', 'autere-imp
 const grant2 = grantOf(start(ADMIN, 'carol'));
 const asCarol = req({ 'autere-token': ADMIN, 'autere-impersonate': grant2 });
 assert.equal(getUser(asCarol), 'carol');
-assert.equal(await updateUser('second-admin', 'admin', { role: 'chat' }), null);
+assert.equal(await updateUser('admin', { role: 'chat' }), null);
 assert.equal(getUser(asCarol), 'admin', 'a demoted admin loses impersonation immediately');
 assert.equal(getImpersonation(asCarol), null);
-assert.equal(await updateUser('second-admin', 'admin', { role: 'admin' }), null);
+assert.equal(await updateUser('admin', { role: 'admin' }), null);
 assert.equal(getImpersonation(asCarol), null, 'the dropped grant stays dropped');
 
 // ── deleting the target ends the grant ──

@@ -63,7 +63,7 @@ export const ExtensionsCard: React.FC<ExtensionsCardProps> = ({ extensions }) =>
     return !hiddenKeys.includes(key);
   };
 
-  const formatValue = (key: string, val: any): string => {
+  const formatValue = (val: any): string => {
     if (typeof val === 'boolean') return val ? 'Yes' : 'No';
     if (typeof val === 'object') return JSON.stringify(val, null, 2);
     return String(val);
@@ -136,7 +136,7 @@ export const ExtensionsCard: React.FC<ExtensionsCardProps> = ({ extensions }) =>
             .map(([key, val]) => (
               <div key={key} className="detail-row">
                 <span className="detail-key">{key}</span>
-                <span className="detail-val">{formatValue(key, val)}</span>
+                <span className="detail-val">{formatValue(val)}</span>
               </div>
             ))
           }

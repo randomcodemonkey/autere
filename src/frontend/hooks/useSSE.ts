@@ -106,6 +106,7 @@ export function useSSE(options: UseSSEOptions = {}) {
       // "Disconnected" after several consecutive failed attempts.
       stopHeartbeatCheck();
       es.close();
+      if (eventSourceRef.current === es) eventSourceRef.current = null;
       setReconnectAttempts((prev) => prev + 1);
     };
   }, [startHeartbeatCheck, stopHeartbeatCheck]);

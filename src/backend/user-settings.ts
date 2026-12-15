@@ -17,8 +17,9 @@ import { getUserRole, getUserAllowedDirs } from './users.js';
 import { readFileSync, writeFileSync, existsSync, mkdirSync, renameSync, statSync, readdirSync, rmSync, realpathSync, cpSync } from 'fs';
 import { execFileSync } from 'child_process';
 import { join, dirname, resolve } from 'path';
+import { pathToFileURL } from 'url';
 import { homedir } from 'os';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { USER_SETTINGS_DIR, PI_DIR } from './constants.js';
 import { getPiEnvDir, ensurePiEnv, materializeEnvExtensions } from './pi-env.js';
 import { replaceMcpServers } from './mcp-config.js';
@@ -40,14 +41,16 @@ interface UserSettings {
 // ── Cache ──
 
 const settingsCache = new Map<string, { data: any; mtime: number }>();
+const SETTINGS_CACHE_MAX = 1000;
 
 export function readJsonCached(filePath: string): any | null {
   try {
-    if (!existsSync(filePath)) return null;
+    if (!existsSync(filePath)) { settingsCache.delete(filePath); return null; }
     const stat = statSync(filePath);
     const cached = settingsCache.get(filePath);
     if (cached && cached.mtime === stat.mtimeMs) return cached.data;
     const data = JSON.parse(readFileSync(filePath, 'utf-8'));
+    if (settingsCache.size >= SETTINGS_CACHE_MAX) settingsCache.delete(settingsCache.keys().next().value!);
     settingsCache.set(filePath, { data, mtime: stat.mtimeMs });
     return data;
   } catch (err) {
@@ -58,6 +61,19 @@ export function readJsonCached(filePath: string): any | null {
 
 export function invalidateCache(filePath: string) {
   settingsCache.delete(filePath);
+}
+
+/** Write JSON via a same-directory temp file + rename (atomic replace).
+ *  Skips the write when the file already holds identical JSON. */
+function writeJsonAtomic(file: string, data: unknown): void {
+  const json = JSON.stringify(data, null, 2);
+  try {
+    if (readFileSync(file, 'utf-8') === json) return;
+  } catch { /* missing/unreadable: write it */ }
+  const tmp = join(dirname(file), `.${randomUUID()}.tmp`);
+  writeFileSync(tmp, json, 'utf-8');
+  renameSync(tmp, file);
+  invalidateCache(file);
 }
 
 // ── User settings file paths ──
@@ -240,20 +256,16 @@ function applySettingsToPiEnv(user: string, settings: UserSettings, prev: UserSe
       // route) is validated and written through here.
       replaceMcpServers(user, settings.mcpServers);
     }
-    if (piSettingsChanged) {
-      const tmp = join(envDir, `.settings-tmp-${randomUUID()}`);
-      writeFileSync(tmp, JSON.stringify(piSettings, null, 2), 'utf-8');
-      renameSync(tmp, piSettingsPath);
-      invalidateCache(piSettingsPath);
-    }
+    if (piSettingsChanged) writeJsonAtomic(piSettingsPath, piSettings);
 
-    // Write 9router settings into the env's 9router-config.json
+    // 9router settings + pi-images selection share the env's 9router-config.json.
     // enableReasoning is deliberately NOT written: it defaults to false in
     // pi-9router-ext and is the "manual reasoning toggle" described in its
     // docs — leaving it unset keeps thinking levels hidden for 9router models.
-    const nineRouterKeys = ['nineRouterBaseUrl', 'nineRouterApiKey', 'nineRouterPassword'];
-    const present = nineRouterKeys.filter(k => k in settings);
-    if (present.length > 0) {
+    const routerKeys = ['nineRouterBaseUrl', 'nineRouterApiKey', 'nineRouterPassword'];
+    const routerTouched = routerKeys.some((k) => k in settings)
+      || 'imageModel' in settings || 'imageExtraPrompt' in settings || 'imageSizes' in settings;
+    if (routerTouched) {
       const configPath = join(envDir, '9router-config.json');
       let config: UserSettings = {};
       if (existsSync(configPath)) {
@@ -262,18 +274,6 @@ function applySettingsToPiEnv(user: string, settings: UserSettings, prev: UserSe
       if ('nineRouterBaseUrl' in settings) config.baseUrl = settings.nineRouterBaseUrl;
       if ('nineRouterApiKey' in settings) config.apiKey = settings.nineRouterApiKey;
       if ('nineRouterPassword' in settings) config.password = settings.nineRouterPassword;
-      const tmp = join(envDir, `.9router-config-tmp-${randomUUID()}`);
-      writeFileSync(tmp, JSON.stringify(config, null, 2), 'utf-8');
-      renameSync(tmp, configPath);
-      invalidateCache(configPath);
-    }
-    // Write pi-images image model selection into the env's 9router-config.json
-    if ('imageModel' in settings || 'imageSizes' in settings) {
-      const configPath = join(envDir, '9router-config.json');
-      let config: UserSettings = {};
-      if (existsSync(configPath)) {
-        try { config = JSON.parse(readFileSync(configPath, 'utf-8')); } catch {}
-      }
       if ('imageModel' in settings) config.imageModel = settings.imageModel || '';
       if ('imageExtraPrompt' in settings) config.imageExtraPrompt = settings.imageExtraPrompt || '';
       if ('imageSizes' in settings) {
@@ -288,14 +288,11 @@ function applySettingsToPiEnv(user: string, settings: UserSettings, prev: UserSe
         }
         config.imageSizes = kept;
       }
-      const tmp = join(envDir, `.9router-config-tmp-${randomUUID()}`);
-      writeFileSync(tmp, JSON.stringify(config, null, 2), 'utf-8');
-      renameSync(tmp, configPath);
-      invalidateCache(configPath);
+      writeJsonAtomic(configPath, config);
     }
     // Custom models + per-model edits → envDir/models.json (pi models/modelsOverrides)
     if ('customModels' in settings || 'modelOverrides' in settings) {
-      writeModelDefs(user, envDir, settings, prev);
+      writeModelDefs(envDir, settings, prev);
     }
     // Force-image input overrides → envDir/models.json (pi modelOverrides)
     if ('visionByModel' in settings || 'enabledModels' in settings) {
@@ -303,15 +300,15 @@ function applySettingsToPiEnv(user: string, settings: UserSettings, prev: UserSe
     }
     // Reserve-context policy file for the pi-token-reserve extension
     if ('reserveTokensPercent' in settings || 'reserveTokensPercentByModel' in settings) {
-      writeReserveTokensConfig(user);
+      writeReserveTokensConfig(user, envDir);
     }
     // Summary prompt policy file for the pi-compaction-prompt extension (live-read)
     if ('summaryPromptExtra' in settings || 'summaryPromptGuardTokens' in settings) {
-      writeSummaryPromptConfig(user);
+      writeSummaryPromptConfig(user, envDir);
     }
     // Sweep policy file for the pi-janitor extension (live-read, no restart)
     if ('janitorMinIdleSec' in settings || 'janitorKeepRecentTurns' in settings || 'janitorWarmGapMultiplier' in settings) {
-      writeJanitorConfig(user);
+      writeJanitorConfig(user, envDir);
     }
   } catch (err) {
     log.settings.error(`Failed to apply settings to pi env for user "${user}":`, err);
@@ -326,7 +323,7 @@ function applySettingsToPiEnv(user: string, settings: UserSettings, prev: UserSe
  * pi reads models.json at process start, so the settings-save restart makes
  * the result live.
  */
-function writeModelDefs(user: string, envDir: string, settings: UserSettings, prev: UserSettings): void {
+function writeModelDefs(envDir: string, settings: UserSettings, prev: UserSettings): void {
   const modelsPath = join(envDir, 'models.json');
   let current: any = {};
   if (existsSync(modelsPath)) {
@@ -341,10 +338,7 @@ function writeModelDefs(user: string, envDir: string, settings: UserSettings, pr
     customModels: prev.customModels,
     modelOverrides: prev.modelOverrides,
   });
-  const tmp = join(envDir, `.models-tmp-${randomUUID()}`);
-  writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
-  renameSync(tmp, modelsPath);
-  invalidateCache(modelsPath);
+  writeJsonAtomic(modelsPath, next);
 }
 
 /**
@@ -368,10 +362,7 @@ function writeVisionOverrides(user: string, envDir: string): void {
   const models = Array.isArray(settings.enabledModels) ? settings.enabledModels : [];
   const piSettings = readJsonCached(join(envDir, 'settings.json')) || {};
   const next = mergeVisionOverrides(current, models, vision, piSettings.defaultProvider);
-  const tmp = join(envDir, `.models-tmp-${randomUUID()}`);
-  writeFileSync(tmp, JSON.stringify(next, null, 2), 'utf-8');
-  renameSync(tmp, modelsPath);
-  invalidateCache(modelsPath);
+  writeJsonAtomic(modelsPath, next);
 }
 
 /**
@@ -567,15 +558,12 @@ export function annotateContextUsage(
  * extension mtime-caches the file, so rewriting it updates running pi
  * processes without a restart.
  */
-export function writeReserveTokensConfig(user: string): void {
+export function writeReserveTokensConfig(user: string, envDir = ensurePiEnv(user)): void {
   try {
-    const envDir = ensurePiEnv(user);
-    const tmp = join(envDir, `.pi-token-reserve-config-tmp-${randomUUID()}`);
-    writeFileSync(tmp, JSON.stringify({
+    writeJsonAtomic(join(envDir, 'pi-token-reserve-config.json'), {
       percent: getReserveTokensPercent(user),
       perModel: getReservePercentByModel(user),
-    }), 'utf-8');
-    renameSync(tmp, join(envDir, 'pi-token-reserve-config.json'));
+    });
   } catch (err) {
     log.settings.error(`Failed to write pi-token-reserve-config.json for user "${user}":`, err);
   }
@@ -597,15 +585,12 @@ export function getSummaryPromptGuardTokens(user: string): number {
   return Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
 }
 
-export function writeSummaryPromptConfig(user: string): void {
+export function writeSummaryPromptConfig(user: string, envDir = ensurePiEnv(user)): void {
   try {
-    const envDir = ensurePiEnv(user);
-    const tmp = join(envDir, `.pi-compaction-prompt-config-tmp-${randomUUID()}`);
-    writeFileSync(tmp, JSON.stringify({
+    writeJsonAtomic(join(envDir, 'pi-compaction-prompt-config.json'), {
       summaryPromptExtra: getSummaryPromptExtra(user),
       compactAtTokens: getSummaryPromptGuardTokens(user),
-    }), 'utf-8');
-    renameSync(tmp, join(envDir, 'pi-compaction-prompt-config.json'));
+    });
   } catch (err) {
     log.settings.error(`Failed to write pi-compaction-prompt-config.json for user "${user}":`, err);
   }
@@ -613,44 +598,65 @@ export function writeSummaryPromptConfig(user: string): void {
 
 interface SummaryBasePrompts { fresh: string; update: string }
 
-let summaryBaseCache: SummaryBasePrompts | null | undefined;
+let summaryBasePromise: Promise<SummaryBasePrompts | null> | undefined;
 
 /**
- * pi's default compaction summary base prompts, extracted from the installed
- * pi package (the exact texts compaction composes "Additional focus:" onto)
- * so the settings UI can preview the effective prompt without duplicating
- * the text here. Null when the source layout changed / pi is not locatable.
+ * pi's default compaction summary base prompts. Instead of scraping the
+ * package source, call pi's exported generateSummaryWithUsage() with a stub
+ * stream function that captures the prompt it would send. Null when pi is
+ * not locatable or the internal module no longer exports the function.
  */
-export function getSummaryBasePrompts(): SummaryBasePrompts | null {
-  if (summaryBaseCache !== undefined) return summaryBaseCache;
-  summaryBaseCache = null;
+async function loadSummaryBasePrompts(): Promise<SummaryBasePrompts | null> {
   try {
-    // pi spawns off PATH; the global npm install path is derivable from the
-    // binary symlink (/usr/local/bin/pi -> <pkgroot>/dist/cli.js).
     const which = execFileSync('which', ['pi'], { encoding: 'utf-8' }).trim();
     const real = realpathSync(which);
     const pkgRoot = dirname(dirname(dirname(real))); // dist/cli.js -> package
-    const src = readFileSync(join(pkgRoot, 'dist', 'core', 'compaction', 'compaction.js'), 'utf-8');
-    const grab = (name: string) => src.match(new RegExp(`const ${name} = \`([\\s\\S]*?)\`;`))?.[1];
-    const fresh = grab('SUMMARIZATION_PROMPT');
-    const updateHead = grab('UPDATE_SUMMARIZATION_PROMPT');
-    const updateBody = grab('UPDATE_SUMMARIZATION_INSTRUCTIONS');
-    if (fresh && updateHead && updateBody) {
-      summaryBaseCache = { fresh, update: `${updateHead}\n\n${updateBody}` };
-    } else {
-      log.settings.error('Could not extract compaction prompt constants from the installed pi package');
-    }
+    const mod: any = await import(pathToFileURL(join(pkgRoot, 'dist', 'core', 'compaction', 'compaction.js')).href);
+    if (typeof mod.generateSummaryWithUsage !== 'function') return null;
+    const capture = async (previousSummary?: string): Promise<string> => {
+      let prompt = '';
+      const streamFn = async (_model: any, context: any) => ({
+        result: async () => {
+          prompt = String(context?.messages?.[1]?.content?.[0]?.text ?? '');
+          return {
+            content: [{ type: 'text', text: 'ok' }],
+            stopReason: 'stop',
+            usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0 },
+          };
+        },
+      });
+      const model = { provider: 'preview', id: 'preview', api: 'openai-completions' };
+      await mod.generateSummaryWithUsage([], model, undefined, '', {}, undefined, undefined, previousSummary, undefined, streamFn, undefined, undefined, undefined);
+      const convoEnd = '</conversation>\n\n';
+      let rest = prompt.slice(prompt.indexOf(convoEnd) + convoEnd.length);
+      if (previousSummary === undefined) return rest;
+      const prevStart = '<previous-summary>';
+      if (rest.startsWith(prevStart)) {
+        const prevEnd = rest.indexOf('</previous-summary>\n\n');
+        if (prevEnd >= 0) rest = rest.slice(prevEnd + '</previous-summary>\n\n'.length);
+      }
+      return rest;
+    };
+    const fresh = await capture();
+    const update = await capture('__preview__');
+    if (fresh && update) return { fresh, update };
+    log.settings.error('Could not capture compaction prompt constants from the installed pi package');
   } catch (err) {
-    log.settings.error('Failed to locate the installed pi package for summary prompt extraction:', err);
+    log.settings.error('Failed to load the installed pi compaction module:', err);
   }
-  return summaryBaseCache;
+  return null;
+}
+
+export function getSummaryBasePrompts(): Promise<SummaryBasePrompts | null> {
+  summaryBasePromise ??= loadSummaryBasePrompts();
+  return summaryBasePromise;
 }
 
 /** Final effective summary prompts: base + "Additional focus: <extra>".
  *  Both compaction variants (fresh / update of a previous summary). Null when
- *  the base prompts could not be extracted (extension itself keeps working). */
-export function getSummaryPromptComposition(user: string): { fresh: string; update: string } | null {
-  const base = getSummaryBasePrompts();
+ *  the base prompts could not be captured (extension itself keeps working). */
+export async function getSummaryPromptComposition(user: string): Promise<{ fresh: string; update: string } | null> {
+  const base = await getSummaryBasePrompts();
   if (!base) return null;
   // Mirrors generateSummaryWithUsage: basePrompt + "\n\nAdditional focus: " + custom
   const extra = getSummaryPromptExtra(user);
@@ -675,12 +681,9 @@ export function getJanitorSettings(user: string): { minIdleSec: number; keepRece
   };
 }
 
-export function writeJanitorConfig(user: string): void {
+export function writeJanitorConfig(user: string, envDir = ensurePiEnv(user)): void {
   try {
-    const envDir = ensurePiEnv(user);
-    const tmp = join(envDir, `.janitor-config-tmp-${randomUUID()}`);
-    writeFileSync(tmp, JSON.stringify(getJanitorSettings(user)), 'utf-8');
-    renameSync(tmp, join(envDir, 'janitor-config.json'));
+    writeJsonAtomic(join(envDir, 'janitor-config.json'), getJanitorSettings(user));
   } catch (err) {
     log.settings.error(`Failed to write janitor-config.json for user "${user}":`, err);
   }
@@ -859,6 +862,31 @@ export function desiredExtras(user: string): string[] {
   return [...getAlwaysEnabledExtras().map((name) => `local:${name}`), ...chosen];
 }
 
+const EXTRA_STAMP = '.autere-extra-stamp';
+
+/** Content hash of an extension source tree; the copy is refreshed only when
+ *  the source actually changes (every spawn used to re-copy all extras). */
+function extraSourceHash(dir: string): string {
+  const hash = createHash('sha256');
+  const walk = (current: string, rel: string): void => {
+    const entries = readdirSync(current, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      const full = join(current, entry.name);
+      const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+      let st;
+      try { st = statSync(full); } catch { continue; }
+      if (st.isDirectory()) walk(full, childRel);
+      else if (st.isFile()) {
+        hash.update(childRel);
+        hash.update('\0');
+        hash.update(readFileSync(full));
+      }
+    }
+  };
+  walk(dir, '');
+  return hash.digest('hex');
+}
+
 /** Refresh an enabled bundled extra as a real per-user copy; remove it when disabled. */
 export function setExtraEnabled(user: string, name: string, enabled: boolean): void {
   if (!/^[-\w.]+$/.test(name)) throw new Error(`bad extension name "${name}"`);
@@ -866,11 +894,16 @@ export function setExtraEnabled(user: string, name: string, enabled: boolean): v
   materializeEnvExtensions(user);
   const dest = join(getPiEnvDir(user), 'extensions', name);
   if (!enabled) {
-    rmSync(dest, { recursive: true, force: true });
+    if (existsSync(dest)) rmSync(dest, { recursive: true, force: true });
     return;
   }
   const src = join(EXTRAS_DIR, name);
   if (!existsSync(src)) throw new Error(`Extension "${name}" is not installed on this server`);
+
+  const sourceHash = extraSourceHash(src);
+  try {
+    if (existsSync(dest) && readFileSync(join(dest, EXTRA_STAMP), 'utf-8') === sourceHash) return;
+  } catch { /* missing stamp: refresh once */ }
 
   const envDir = getPiEnvDir(user);
   const staging = join(envDir, `.extension-${name}-${randomUUID()}`);
@@ -879,6 +912,7 @@ export function setExtraEnabled(user: string, name: string, enabled: boolean): v
   let movedOld = false;
   try {
     cpSync(src, staging, { recursive: true, dereference: true, force: true });
+    writeFileSync(join(staging, EXTRA_STAMP), sourceHash, 'utf-8');
     try { renameSync(dest, backup); movedOld = true; } catch (err: any) {
       if (err?.code !== 'ENOENT') throw err;
     }

@@ -30,6 +30,74 @@ import { MIN_QUERY, SEARCH_LIMIT, searchEntries } from './session-search.js';
 
 /** Above this the search reads the tail window instead of the whole session file. */
 const SEARCH_MAX_BYTES = 32 * 1024 * 1024;
+
+// Parsed history cache for chat search: repeated keystrokes against an
+// unchanged session reuse the rendered entries instead of re-reading the JSONL.
+const searchHistoryCache = new Map<string, { mtimeMs: number; size: number; entries: any[]; truncated: boolean }>();
+const SEARCH_HISTORY_CACHE_MAX = 8;
+
+async function loadSearchHistory(sessionFile: string): Promise<{ entries: any[]; truncated: boolean }> {
+  const st = await fsp.stat(sessionFile).catch(() => null);
+  if (!st) return { entries: [], truncated: false };
+  const cached = searchHistoryCache.get(sessionFile);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached;
+  let entries: any[];
+  let truncated = false;
+  if (st.size > SEARCH_MAX_BYTES) {
+    entries = buildStreamHistoryFromMessages(await readTailMessageEntriesAsync(sessionFile, 5000));
+    truncated = true;
+  } else {
+    entries = buildStreamHistoryFromMessages(await readAllMessageEntriesAsync(sessionFile));
+  }
+  if (searchHistoryCache.size >= SEARCH_HISTORY_CACHE_MAX) {
+    searchHistoryCache.delete(searchHistoryCache.keys().next().value!);
+  }
+  const entry = { mtimeMs: st.mtimeMs, size: st.size, entries, truncated };
+  searchHistoryCache.set(sessionFile, entry);
+  return entry;
+}
+
+// Incremental reader for the append-only file-changes JSONL.
+const fileChangesCache = new Map<string, { mtimeMs: number; size: number; offset: number; entries: any[] }>();
+const FILE_CHANGES_CACHE_MAX = 100;
+
+async function readFileChangesJsonl(filePath: string): Promise<any[] | null> {
+  const st = await fsp.stat(filePath).catch(() => null);
+  if (!st) { fileChangesCache.delete(filePath); return null; }
+  let cached = fileChangesCache.get(filePath);
+  if (!cached || st.size < cached.offset || (st.size === cached.offset && st.mtimeMs !== cached.mtimeMs)) {
+    cached = { mtimeMs: st.mtimeMs, size: st.size, offset: 0, entries: [] };
+  }
+  if (st.size > cached.offset) {
+    const fh = await fsp.open(filePath, 'r');
+    try {
+      const len = st.size - cached.offset;
+      const buf = Buffer.alloc(len);
+      const { bytesRead } = await fh.read(buf, 0, len, cached.offset);
+      const text = buf.subarray(0, bytesRead).toString('utf-8');
+      const lastNl = text.lastIndexOf('\n');
+      if (lastNl >= 0) {
+        const complete = text.slice(0, lastNl + 1);
+        for (const line of complete.split('\n')) {
+          if (!line.trim()) continue;
+          try { cached.entries.push(JSON.parse(line)); } catch {}
+        }
+        cached.offset += Buffer.byteLength(complete, 'utf-8');
+      }
+    } finally { await fh.close(); }
+  }
+  cached.mtimeMs = st.mtimeMs;
+  cached.size = st.size;
+  if (!fileChangesCache.has(filePath)) {
+    if (fileChangesCache.size >= FILE_CHANGES_CACHE_MAX) {
+      fileChangesCache.delete(fileChangesCache.keys().next().value!);
+    }
+    fileChangesCache.set(filePath, cached);
+  } else {
+    fileChangesCache.set(filePath, cached);
+  }
+  return cached.entries;
+}
 import { getUser, getUserRole, hasRole, verifyCredentials, checkAuth, requireAuth, authenticateOidc, isOidcAuthenticated, generateToken, addAuthToken, removeAuthToken, removeUserTokens, saveAuthTokens, getAuthEnabled, getAuthTokenExpiry, getTokenFromRequest, setLastSession, getLastSession, isRegisteredUser, userMustChangePassword, listApiTokens, createApiToken, deleteApiToken, getImpersonation, createImpersonation, stopImpersonation, IMPERSONATION_MAX_MS } from './auth.js';
 import { getClientSession, setClientSession, registerClient, broadcastToUser, viewedSessions, hubUsers } from './client-hub.js';
 import { listUsers, createUser, updateUser, deleteUser, changeOwnPassword, getUserMountDockerSocket, getUserTheme, setUserTheme } from './users.js';
@@ -42,7 +110,7 @@ import { getEnabledModelEntries, markDefaultModel, scopeModelsForSession, filter
 import { isPiImagesInstalled } from './image-models.js';
 import { getPiEnvDir, ensurePiEnv, resolveSandboxImage, validateSandboxImage } from './pi-env.js';
 import { findPersona, listPersonas, savePersonas, validatePersona, setActivePersona, getActivePersona, getGlobalPrompt, setGlobalPrompt, type Persona } from './personas.js';
-import { buildStreamHistoryFromMessages, readAllMessageEntries, readMessageEntries, readTailMessageEntries } from './stream-history.js';
+import { buildStreamHistoryFromMessages, lastAssistantModel, readAllMessageEntriesAsync, readTailMessageEntries, readTailMessageEntriesAsync } from './stream-history.js';
 import { appendSessionInfo, findSessionFileBySessionId } from './sessions.js';
 import { archiveOldSessions } from './session-retention.js';
 import { emitAguiActivity, handleAguiRun } from './agui.js';
@@ -98,11 +166,11 @@ import type { UserSession } from './user-session.js';
 import {
   Scheduler,
   listTasks, getTask, saveTask, deleteTask, validateTaskInput, canManageTask,
-  listRuns, pickTaskRuns, readRunLog,
+  listRuns, listRecentRuns, readRunLog,
   type ScheduledTask,
 } from './scheduler.js';
 import { randomUUID, createHash } from 'crypto';
-import { vapidPublicKey, saveSubscription, deleteSubscription, validateSubscription, sendNotification } from './notifications.js';
+import { vapidPublicKey, saveSubscription, deleteSubscription, validateSubscriptionResolved, sendNotification } from './notifications.js';
 import { beginShutdown, recordInterruptedSessions, notifyShutdown } from './graceful-shutdown.js';
 import { validateNotificationContent } from '../shared/notifications.js';
 import { listIssues, upsertIssue, acknowledgeIssue, deleteIssue, validateIssueInput, type IssueSeverity } from './issues.js';
@@ -441,19 +509,17 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       let model: { provider: string; id: string; name: string } | null = null;
       try {
         if (existsSync(disk.sessionFile)) {
+          // One pass for both the rendered history and the model the session
+          // actually used (pi reports its CLI default on resume).
+          const limit = getHistoryLimit(user);
+          const raw = readTailMessageEntries(disk.sessionFile, Math.max(limit, 40));
           // Disk entries need ids too so live history_upserts after the
           // spawn can match them client-side (module-level counter — the
           // UserSession's own seq keeps its buffer ids unique per process).
-          streamHistory = readSessionHistory(disk.sessionFile, getHistoryLimit(user)).map((e: any) => ({ ...e, id: `d${++diskEntrySeq}` }));
-          // The model the session actually used (pi reports its CLI default
-          // on resume — same source of truth as handleSessionStart).
-          const raw = readMessageEntries(disk.sessionFile, 40);
-          for (let i = raw.length - 1; i >= 0; i--) {
-            const m: any = (raw[i] as any).message;
-            if (m?.role === 'assistant' && m.model) {
-              model = { provider: String(m.model).split('/')[0] || '', id: m.model, name: String(m.model).replace(/^[a-z0-9-]+\//i, '') };
-              break;
-            }
+          streamHistory = buildStreamHistoryFromMessages(raw).slice(-limit).map((e: any) => ({ ...e, id: `d${++diskEntrySeq}` }));
+          const lastModel = lastAssistantModel(raw);
+          if (lastModel) {
+            model = { provider: lastModel.split('/')[0] || '', id: lastModel, name: lastModel.replace(/^[a-z0-9-]+\//i, '') };
           }
         }
       } catch (err) {
@@ -762,7 +828,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     handler: async (c, m) => {
       const patch = await readBody(c.req);
       const name = decodeURIComponent(m![1]);
-      const err = await updateUser(c.user, name, patch);
+      const err = await updateUser(name, patch);
       if (err) { sendJSON(c.res, { success: false, error: err }, 400); return; }
       // An admin password reset invalidates that user's sessions too.
       if (patch && typeof patch === 'object' && typeof (patch as any).password === 'string') {
@@ -1258,12 +1324,9 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       // file-changes JSONL is named after the session filename
       const baseName = basename(sess.sessionFile, '.jsonl');
       const filePath = join(getPiEnvDir(c.user), 'file-changes', `${baseName}.jsonl`);
-      if (!existsSync(filePath)) { sendJSON(c.res, { success: true, data: [] }); return; }
       try {
-        const content = readFileSync(filePath, 'utf-8');
-        const entries = content.split('\n').filter(Boolean).map((line) => {
-          try { return JSON.parse(line); } catch { return null; }
-        }).filter(Boolean);
+        const entries = await readFileChangesJsonl(filePath);
+        if (!entries) { sendJSON(c.res, { success: true, data: [] }); return; }
         // Retroactive ignore filtering: rows written before an entry was
         // added must not resurface.
         const ignores = getEditIgnorePaths(c.user);
@@ -1441,17 +1504,13 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         sendJSON(c.res, { success: true, data: { hits: [], total: 0, truncated: false } });
         return;
       }
-      // The whole file, mapped the same way the chat renders it, so a hit is
-      // something the user can see. Very long sessions fall back to the tail
-      // window rather than blocking the backend on a multi-hundred-MB read.
+      // Rendered entries are cached per file mtime; reads are async so a
+      // keystroke search never blocks the backend on disk I/O.
       let entries: any[] = [];
       let truncated = false;
       try {
-        if (sess.sessionFile && existsSync(sess.sessionFile) && statSync(sess.sessionFile).size > SEARCH_MAX_BYTES) {
-          entries = buildStreamHistoryFromMessages(readTailMessageEntries(sess.sessionFile, 5000));
-          truncated = true;
-        } else if (sess.sessionFile && existsSync(sess.sessionFile)) {
-          entries = buildStreamHistoryFromMessages(readAllMessageEntries(sess.sessionFile));
+        if (sess.sessionFile && existsSync(sess.sessionFile)) {
+          ({ entries, truncated } = await loadSearchHistory(sess.sessionFile));
         } else {
           // Fresh session: no file yet, search what the live process has.
           entries = pm.get(c.user, sess.sessionFile)?.history() ?? [];
@@ -2021,6 +2080,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       // Commit what the user typed: attachment notes are model instructions
       // (and pi-filetools appends its own copy on the prompt path), so a
       // decorated entry would never match pi's echo and chat showed twice.
+      if (queued && rpcImages?.length) t.trackQueuedImages(text, rpcImages);
       t.addUserEntry(basePromptText(text), queued);
       sendJSON(c.res, { success: true, data: { queued } });
     },
@@ -2451,7 +2511,7 @@ ${text.trim()}`).catch((err) => settle(err as Error));
     method: 'GET', path: API.settings.summaryPrompt, template: `${API_PREFIX}/settings/summary-prompt`,
     role: 'chat', tag: 'Settings', summary: 'Final compaction summary prompts (pi default + stored Additional focus text)',
     handler: async (c) => {
-      const composition = getSummaryPromptComposition(c.user);
+      const composition = await getSummaryPromptComposition(c.user);
       sendJSON(c.res, {
         success: true,
         data: {
@@ -2617,7 +2677,7 @@ ${text.trim()}`).catch((err) => settle(err as Error));
     role: 'chat', tag: 'Notifications', summary: 'Register a browser push subscription (body: PushSubscription JSON)',
     handler: async (c) => {
       const sub = await readBody(c.req);
-      const err = validateSubscription(sub);
+      const err = await validateSubscriptionResolved(sub);
       if (err) { sendJSON(c.res, { success: false, error: err }, 400); return; }
       const subscriptions = saveSubscription(c.user, sub);
       sendJSON(c.res, { success: true, data: { subscriptions } });
@@ -2822,7 +2882,7 @@ ${text.trim()}`).catch((err) => settle(err as Error));
       });
       // A global tail hides slow tasks when one task runs often, so keep
       // each task's latest run even when it falls outside the window.
-      const runs = pickTaskRuns(listRuns(c.user, undefined, Infinity), 50);
+      const runs = listRecentRuns(c.user, 50);
       sendJSON(c.res, { success: true, data: { tasks, runs } });
     },
   });

@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { basename, join } from 'path';
 import { createHash } from 'crypto';
-import { MonitorRpcClient, type RpcClientOptions } from './rpc-client.js';
+import { MonitorRpcClient, type RpcClientOptions, type RpcImage } from './rpc-client.js';
 import { readSessionUsage, scopeModelsForSession, markDefaultModel } from './utils.js';
 import { autoSessionName } from '../shared/format.js';
 import { log, userLog } from './logger.js';
@@ -24,6 +24,7 @@ import {
   formatToolResult,
   splitImageEntry,
   readMessageEntries,
+  lastAssistantModel,
   buildStreamHistoryFromMessages,
   msgText,
   accumulateUsage,
@@ -60,6 +61,8 @@ export function sandboxSpawnOptions(user: string, piEnvDir: string, cwd: string 
 }
 import { sendNotification } from './notifications.js';
 import { API } from '../shared/api-paths.js';
+
+type QueuedMessage = { text: string; images?: RpcImage[] };
 
 // ── Per-user state types ──
 
@@ -257,9 +260,9 @@ export class UserSession {
     this.piEnvDir = piEnvDir;
     // Reserve-context policy file for the pi-token-reserve extension — kept
     // current on every spawn so the extension always matches the setting.
-    writeReserveTokensConfig(user);
+    writeReserveTokensConfig(user, piEnvDir);
     // Same for the pi-compaction-prompt config (summary prompt + overrun guard).
-    writeSummaryPromptConfig(user);
+    writeSummaryPromptConfig(user, piEnvDir);
     // Default: sandbox every session (autere sandbox image). Override via the
     // piSandboxImage setting, AUTERE_SANDBOX_IMAGE env (off/none/disabled
     // runs pi on the host).
@@ -588,7 +591,13 @@ export class UserSession {
     const queued = new Set([...queuedTexts(steering), ...queuedTexts(followUp)]);
     const retired = this.history().filter((e: any) => e.pending && !queued.has(e.text));
     for (const e of retired) e.pending = false;
+    for (const text of this.queuedImages.keys()) if (!queued.has(text)) this.queuedImages.delete(text);
     this.broadcastHistoryUpsert(retired);
+  }
+
+  /** Remember images attached to a queued steer/follow-up so salvage/cancel can resend them. */
+  trackQueuedImages(text: string, images?: RpcImage[]): void {
+    if (images?.length) this.queuedImages.set(text, images);
   }
 
   /** Ids of the queued (still pending) user copies in the history buffer */
@@ -613,9 +622,8 @@ export class UserSession {
    * not drain the queue), and steer/follow_up can't start a run when idle —
    * only prompt() does. So: clear the queue BEFORE the abort (pi's documented
    * clear_queue-then-abort salvage pattern), drop the stale pending history
-   * copies, and park the texts in the outbox until pi takes them.
-   * ponytail: re-send is text-only; queued images would lose attachments
-   * (same ceiling as cancelPending). Round-trip images if that matters.
+   * copies, and park the messages (with any images we sent) in the outbox
+   * until pi takes them.
    */
   async abortAndRequeue(forceAfterMs = 8000): Promise<boolean> {
     const texts = await this.clearQueueSalvage();
@@ -649,10 +657,14 @@ export class UserSession {
    * badges: our own clearQueue() emits an empty queue_update, which
    * retireConsumedPending would otherwise read as "everything was consumed".
    */
-  async clearQueueSalvage(): Promise<string[]> {
+  async clearQueueSalvage(): Promise<QueuedMessage[]> {
     this.expectEmptyQueueUpdate = true;
     const cleared = await this.rpc.clearQueue();
-    return [...cleared.steering, ...cleared.followUp].filter(Boolean);
+    return [...cleared.steering, ...cleared.followUp].filter(Boolean).map((text) => {
+      const images = this.queuedImages.get(text);
+      this.queuedImages.delete(text);
+      return images?.length ? { text, images } : { text };
+    });
   }
 
   /**
@@ -661,11 +673,18 @@ export class UserSession {
    * must survive whatever runs next — typically an automatic compaction,
    * which refuses a prompt while it runs.
    */
-  park(texts: string[]): void {
-    const kept = [...new Set(texts.map(basePromptText).filter(Boolean))];
+  park(messages: QueuedMessage[]): void {
+    const kept: QueuedMessage[] = [];
+    const seen = new Set<string>();
+    for (const m of messages) {
+      const text = basePromptText(m.text);
+      if (!text || seen.has(text)) continue;
+      seen.add(text);
+      kept.push({ text, ...(m.images?.length ? { images: m.images } : {}) });
+    }
     if (kept.length === 0) return;
-    this.dropHistoryEntries(this.pendingUserIds((e) => kept.includes(e.text)));
-    for (const text of kept) this.addUserEntry(text);
+    this.dropHistoryEntries(this.pendingUserIds((e) => seen.has(e.text)));
+    for (const m of kept) this.addUserEntry(m.text);
     this.outbox.push(...kept);
     this.deliverOutbox();
   }
@@ -680,11 +699,11 @@ export class UserSession {
     if (this.outboxBusy || this.outbox.length === 0) return;
     const st = this.state.sessionState;
     if (st.isStreaming || st.compacting) return;   // pi would refuse the prompt
-    const text = this.outbox[0];
+    const msg = this.outbox[0];
     this.outboxBusy = true;
-    this.rpc.prompt(text)
+    this.rpc.prompt(msg.text, msg.images)
       .then(() => {
-        const idx = this.outbox.indexOf(text);
+        const idx = this.outbox.indexOf(msg);
         if (idx >= 0) this.outbox.splice(idx, 1);
         this.outboxBusy = false;
         this.deliverOutbox();
@@ -698,9 +717,8 @@ export class UserSession {
   /**
    * Cancel one queued (steer/follow-up) user message by text. pi's RPC only
    * offers all-or-nothing clear_queue — which returns the dropped texts — so
-   * we clear, prune the match, and re-queue the rest in order.
-   * ponytail: re-queue is text-only; a queued message with image attachments
-   * would lose them. Add image round-tripping if that ever matters.
+   * we clear, prune the match, and re-queue the rest in order (with any
+   * images we sent for them).
    */
   async cancelPending(text: string): Promise<boolean> {
     const base = basePromptText(text);
@@ -712,12 +730,17 @@ export class UserSession {
     let cancelled = false;
     const prune = (arr: string[]) => {
       const idx = arr.findIndex((t) => basePromptText(t) === basePromptText(text));
-      if (idx >= 0) { arr.splice(idx, 1); cancelled = true; }
+      if (idx >= 0) {
+        const removed = arr.splice(idx, 1)[0];
+        this.queuedImages.delete(removed);
+        cancelled = true;
+      }
     };
+    const savedImages = (t: string) => this.queuedImages.get(t);
     prune(cleared.steering);
     prune(cleared.followUp);
-    for (const t of cleared.steering) await this.rpc.steer(t);
-    for (const t of cleared.followUp) await this.rpc.followUp(t);
+    for (const t of cleared.steering) await this.rpc.steer(t, savedImages(t));
+    for (const t of cleared.followUp) await this.rpc.followUp(t, savedImages(t));
     if (!cancelled) return false;
     // Drop the pending copy from the history buffer: the message never reached
     // the model, so it must not stay in chat looking sent.
@@ -1327,10 +1350,7 @@ export class UserSession {
           // The model the session ACTUALLY used — pi's getState().model can
           // report its CLI default instead of the resumed session's model,
           // which made the UI show e.g. mimo-v2.5-all for a glm session.
-          for (let i = rawMessages.length - 1; i >= 0; i--) {
-            const m: any = (rawMessages[i] as any).message;
-            if (m?.role === 'assistant' && m.model) { lastSessionModel = m.model; break; }
-          }
+          lastSessionModel = lastAssistantModel(rawMessages);
         }
       } catch (err) {
         log.userSession.error('handleSessionStart: session-file history load failed:', err);
@@ -1593,6 +1613,7 @@ export class UserSession {
         // the committed entry has the text the user actually typed.
         const userRole = streamRoleForUserText(text);
         const wanted = text === basePromptText(text) ? [text] : [text, basePromptText(text)];
+        for (const t of wanted) this.queuedImages.delete(t);
         const match = (e: any) => e.role === userRole && wanted.includes(e.text);
         let entry = [...buf].reverse().find((e: any) => match(e) && e.pending)
           ?? [...buf].reverse().find(match);
@@ -2067,8 +2088,9 @@ export class UserSession {
    * queue was already cleared by then, so without this the messages were
    * simply gone. Delivered one run at a time from deliverOutbox().
    */
-  private outbox: string[] = [];
+  private outbox: QueuedMessage[] = [];
   private outboxBusy = false;
+  private queuedImages = new Map<string, RpcImage[]>();
   private readonly onModelChanged?: UserSessionOptions['onModelChanged'];
 
   /**

@@ -144,6 +144,7 @@ function readSessionInfoPartial(fullPath: string, prev?: SessionInfo & { cachedS
 // already known from a previous scan.
 interface CachedInfo { mtimeMs: number; size: number; info: SessionInfo }
 const infoCache = new Map<string, CachedInfo>();
+const INFO_CACHE_MAX = 2000;
 
 function readSessionInfoCached(fullPath: string): SessionInfo | null {
   let st;
@@ -155,6 +156,7 @@ function readSessionInfoCached(fullPath: string): SessionInfo | null {
     : undefined;
   const info = readSessionInfoPartial(fullPath, prev) ?? readSessionInfoFull(fullPath);
   if (info) {
+    if (infoCache.size >= INFO_CACHE_MAX) infoCache.delete(infoCache.keys().next().value!);
     infoCache.set(fullPath, { mtimeMs: st.mtimeMs, size: st.size, info });
     return info;
   }

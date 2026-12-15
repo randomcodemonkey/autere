@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	scrubFetch,
+	transformChatPayload,
 	resolveImageModel,
 	resolveImageSize,
 	resolveUserModelTarget,
@@ -48,9 +49,12 @@ try {
 		stream: true,
 		messages: [{ role: "user", content: [{ type: "text", text: 'the field is "image_url" in openai format' }] }],
 	};
-	let r = await call(b1);
-	assert.strictEqual(captured.init.body, JSON.stringify(b1), "text-only body must pass through unmodified");
-	assert.strictEqual(JSON.parse(captured.init.body).stream, true, "no bogus demotion from text match");
+	let r = transformChatPayload(b1);
+	assert.strictEqual(r.mutated, false, "text-only body must pass through unmodified");
+	assert.strictEqual(r.freshImage, false, "no false fresh image");
+	assert.strictEqual(b1.stream, true, "no bogus demotion from text match");
+	await call(b1);
+	assert.strictEqual(captured.init.body, JSON.stringify(b1), "text-only body passes fetch untouched");
 
 	// 2. Fresh image (newest tool-result batch): demote this one request.
 	const b2 = {
@@ -61,8 +65,15 @@ try {
 			{ role: "user", content: [{ type: "text", text: "Attached image(s) from tool result:" }, img()] },
 		],
 	};
-	r = await call(b2);
-	assert.strictEqual(JSON.parse(captured.init.body).stream, false, "fresh image demotes request");
+	r = transformChatPayload(b2);
+	assert.strictEqual(r.freshImage, true, "fresh image detected");
+	assert.strictEqual(b2.stream, false, "fresh image demotes request");
+	const b2str = JSON.stringify(b2);
+	r = await scrubFetch("https://9r/v1/chat/completions", {
+		method: "POST",
+		headers: { "content-type": "application/json", authorization: "Bearer x" },
+		body: b2str,
+	});
 	assert.ok(captured.init.body.includes("image_url"), "fresh image still present");
 	assert.strictEqual(r.headers.get("content-type"), "text/event-stream", "JSON re-served as SSE");
 
@@ -76,15 +87,17 @@ try {
 			{ role: "user", content: [{ type: "text", text: 'next question about "image_url" parts' }] },
 		],
 	};
-	r = await call(b3);
-	const p3 = JSON.parse(captured.init.body);
+	const before3 = JSON.stringify(b3);
+	r = transformChatPayload(b3);
+	const p3 = b3;
 	assert.strictEqual(p3.stream, true, "evicted image must not demote");
+	assert.strictEqual(r.mutated, true, "eviction mutates payload");
 	assert.ok(
 	!p3.messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p?.type === "image_url")),
-	"no image_url parts on wire",
-);
+		"no image_url parts on wire",
+	);
 	assert.ok(p3.messages[0].content.some((p) => p.text?.startsWith("[image removed from context")), "note present");
-	assert.ok(captured.init.body !== JSON.stringify(b3), "mutated body re-serialized");
+	assert.ok(JSON.stringify(p3) !== before3, "mutated body re-serialized");
 
 	// 4. reasoning_effort:"none" scrub still applies without images.
 	const b4 = {
@@ -92,10 +105,9 @@ try {
 		reasoning_effort: "none",
 		messages: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
 	};
-	await call(b4);
-	const p4 = JSON.parse(captured.init.body);
-	assert.ok(!("reasoning_effort" in p4), "reasoning_effort scrubbed");
-	assert.strictEqual(p4.stream, true);
+	transformChatPayload(b4);
+	assert.ok(!("reasoning_effort" in b4), "reasoning_effort scrubbed");
+	assert.strictEqual(b4.stream, true);
 
 	// 5. A configured image model wins even when the catalog does not flag it:
 	// 9router lists new image models late, so discovery must not override a pick.

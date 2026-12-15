@@ -382,10 +382,14 @@ export function prepareSandboxEnvDir(agentDir: string): void {
  *  $HOME is a named docker volume so HOME files survive spawns without
  *  exposing the master ~/.pi. Contents stay empty — autere seeds nothing
  *  (no gitconfig/ssh/tokens). */
+const knownHomeVolumes = new Set<string>();
+
 export function ensureSandboxHomeVolume(user: string, image: string): string {
   const vol = `autere-home-${user}`;
+  if (knownHomeVolumes.has(vol)) return vol;
   try {
     execFileSync('docker', ['volume', 'inspect', vol], { stdio: 'ignore' });
+    knownHomeVolumes.add(vol);
     return vol; // exists
   } catch { /* not found — create + chown below */ }
   try {
@@ -394,6 +398,7 @@ export function ensureSandboxHomeVolume(user: string, image: string): string {
     // only needs a shell.
     execFileSync('docker', ['run', '--rm', '-u', '0', '--entrypoint', 'sh', '-v', `${vol}:/h`, image, '-c',
       'chown -R 1001:1001 /h'], { stdio: 'ignore' });
+    knownHomeVolumes.add(vol);
   } catch (e: any) {
     // Best effort: empty/root-owned home — spawns still work or fail loudly
     // in pi; a broken exec shouldn't block turn start.
@@ -528,15 +533,6 @@ export function planSandboxMounts(user: string, cwd: string | undefined, agentDi
     const npmM = deepest(masterNpm);
     if (npmM) out.push({ volume: npmM.volume, dst: masterNpm, subpath: subOf(masterNpm, npmM) });
   }
-  // The 9router extension resolves its config via homedir() (no
-  // PI_CODING_AGENT_DIR fallback), so the user's per-env 9router key rides
-  // in at ~/.pi/agent/9router-config.json — a file, volume-subpath'd.
-  const routerCfg = join(home, '.pi/agent/9router-config.json');
-  if (existsSync(routerCfg)) {
-    const cfgMount = deepest(routerCfg);
-    if (cfgMount) out.push({ volume: cfgMount.volume, dst: routerCfg, subpath: subOf(routerCfg, cfgMount) });
-  }
-
   // Work area: user's allowedDirs (or admin whole-home fallback).
   const dirs = getUserAllowedDirs(user).map((d) => d.path).filter((p): p is string => !!p);
   const backed = (p: string) => mounts.find((m) => p === m.target || p.startsWith(m.target.endsWith('/') ? m.target : m.target + '/'))
@@ -591,7 +587,10 @@ export function sandboxWorkPathToHost(user: string, containerPath: string): stri
   return getUserRole(user) === 'admin' ? home : null; // whole-home fallback
 }
 
+let cachedVolumeMounts: { volume: string; target: string }[] | null = null;
+
 export function discoverVolumeMounts(): { volume: string; target: string }[] {
+  if (cachedVolumeMounts) return cachedVolumeMounts;
   // Prefer docker inspect: it gives both named volumes AND bind mounts with
   // the HOST source path (binds are invisible as host paths in
   // /proc/self/mountinfo — it only shows the source device). The sandbox
@@ -602,7 +601,10 @@ export function discoverVolumeMounts(): { volume: string; target: string }[] {
     const out = parsed
       .filter((m) => m.Destination && (m.Type === 'volume' ? !!m.Name : m.Type === 'bind' ? !!m.Source : false))
       .map((m) => ({ volume: (m.Type === 'volume' ? m.Name : m.Source)!, target: m.Destination }));
-    if (out.length) return out.sort((a, b) => a.target.length - b.target.length);
+    if (out.length) {
+      cachedVolumeMounts = out.sort((a, b) => a.target.length - b.target.length);
+      return cachedVolumeMounts;
+    }
   } catch { /* docker unreachable — fall back to mountinfo */ }
   // Fallback: named volumes only (no docker API available — sandbox cannot
   // see bind mounts in this mode).
@@ -618,7 +620,8 @@ export function discoverVolumeMounts(): { volume: string; target: string }[] {
       out.push({ volume: volMatch[1], target });
     }
     // shallow first so a sandbox can append deeper overrides in order
-    return out.sort((a, b) => a.target.length - b.target.length);
+    if (out.length) cachedVolumeMounts = out.sort((a, b) => a.target.length - b.target.length);
+    return cachedVolumeMounts ?? out;
   } catch { /* not on linux / no mountinfo */ }
   return [];
 }

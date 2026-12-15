@@ -330,7 +330,7 @@ export function AppPage({
   const handleAbortCompaction = useCallback(async () => {
     // Confirm lives at the button (SessionModal) — this handler must fire directly.
     try {
-      await apiSend(API.session.compact, 'POST', { sessionId: targetSessionRef.current });
+      await apiSend(API.session.compact, 'DELETE', { sessionId: targetSessionRef.current });
     } catch (err: any) {
       console.error('Failed to abort compaction:', err);
       setSessionError(err.message || 'Failed to abort compaction');

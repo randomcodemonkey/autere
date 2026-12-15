@@ -35,10 +35,14 @@ const newSession = (): any => new UserSession('admin', null, {}, 60_000, { autoN
   s.stop = async () => { stopped++; };
   s.state.sessionState.isStreaming = true;
 
+  s.trackQueuedImages('queued text', [{ type: 'image', data: 'QUJD', mimeType: 'image/png' }]);
   const forced = await s.abortAndRequeue(5000);
   assert.equal(forced, false, 'a responsive pi must not be killed');
   assert.equal(stopped, 0);
-  assert.deepEqual(s.outbox, ['queued text'], 'salvaged queue text must be parked for delivery');
+  assert.deepEqual(s.outbox, [{
+    text: 'queued text',
+    images: [{ type: 'image', data: 'QUJD', mimeType: 'image/png' }],
+  }], 'salvaged queue text and images must be parked for delivery');
 }
 
 console.log('abort-stuck.check: OK');

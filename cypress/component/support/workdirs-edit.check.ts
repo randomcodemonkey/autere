@@ -44,7 +44,7 @@ const wd2 = mkdtempSync(join(tmpdir(), 'wd2-'));
 const s2 = await pm.setWorkdirs('admin2', file, [wd2, wd]);
 check('setWorkdirs respawn inherits', JSON.stringify(s2.rpc.getWorkdirs()) === JSON.stringify([wd2, wd]));
 const saved = JSON.parse(readFileSync(join(process.env.AUTERE_PI_ENVS_DIR!, 'admin2', 'spawn-opts.json'), 'utf-8'))[file];
-check('spawn opts re-persisted', JSON.stringify(saved) === JSON.stringify({ cwd: wd2, workdirs: [wd2, wd] }));
+check('spawn opts re-persisted', saved?.cwd === wd2 && JSON.stringify(saved?.workdirs) === JSON.stringify([wd2, wd]));
 
 // Empty list → clears workdirs (host session), cwd falls back to saved
 const s3 = await pm.setWorkdirs('admin2', file, []);

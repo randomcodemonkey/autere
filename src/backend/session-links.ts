@@ -13,7 +13,7 @@
  * for the tools we expose to the agent, not a security boundary: the agent
  * token identifies the user, not the session.
  */
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs';
+import { mkdirSync, readFileSync, writeFileSync, statSync } from 'fs';
 import { dirname, join } from 'path';
 import { getPiEnvDir } from './pi-env.js';
 import { log } from './logger.js';
@@ -35,11 +35,19 @@ function linksPath(user: string): string {
   return join(getPiEnvDir(user), LINKS_FILE);
 }
 
+const linksCache = new Map<string, { mtimeMs: number; size: number; data: LinkStore }>();
+
 function load(user: string): LinkStore {
+  const file = linksPath(user);
+  let st;
+  try { st = statSync(file); } catch { linksCache.delete(file); return {}; }
+  const cached = linksCache.get(file);
+  if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) return cached.data;
   try {
-    if (!existsSync(linksPath(user))) return {};
-    const raw = JSON.parse(readFileSync(linksPath(user), 'utf-8'));
-    return raw && typeof raw === 'object' ? raw as LinkStore : {};
+    const raw = JSON.parse(readFileSync(file, 'utf-8'));
+    const data = raw && typeof raw === 'object' ? raw as LinkStore : {};
+    linksCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, data });
+    return data;
   } catch {
     return {};
   }
@@ -61,6 +69,7 @@ function save(user: string, all: LinkStore): void {
     const file = linksPath(user);
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify(clean, null, 2));
+    linksCache.delete(file);
   } catch (err) {
     log.server.warn(`Failed to persist session links for (${user}): ${err}`);
   }

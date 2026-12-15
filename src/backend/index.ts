@@ -23,7 +23,18 @@ import { parseProviderList } from '../shared/format.js';
  *  program). Only called when pi runs against the 9router provider. */
 let routerProcess: ChildProcess | null = null;
 
-function start9router(): void {
+async function waitForUrl(target: URL, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      await fetch(target, { signal: AbortSignal.timeout(1000) });
+      return;
+    } catch { /* not ready yet */ }
+    await new Promise((r) => setTimeout(r, 300));
+  }
+}
+
+function start9router(): Promise<void> {
   const logDir = join(AUTERE_DIR, 'log');
   // AUTERE_NINE_ROUTER_URL determines both the pre-flight check target and the
   // port 9router is spawned on (from the URL). Default: localhost:20128.
@@ -54,7 +65,7 @@ function start9router(): void {
           return;
         }
         log.server.error(`9router exited (code ${code}, signal ${signal}) — restarting in 3s`);
-        setTimeout(spawnRouter, 3000);
+        setTimeout(spawnRouter, 3000).unref();
       });
     } catch (err) {
       log.server.error(`Failed to start 9router: ${err}`);
@@ -62,11 +73,15 @@ function start9router(): void {
   };
   // Port already serving? Then an external (e.g. supervisord-managed)
   // instance exists — do not spawn a second one on the same port.
-  fetch(routerUrl, { signal: AbortSignal.timeout(2000) })
-    .then(() => {
+  return (async () => {
+    try {
+      await fetch(routerUrl, { signal: AbortSignal.timeout(2000) });
       log.server.info(`9router already running on :${routerPort} — skipping spawn`);
-    })
-    .catch(() => spawnRouter());
+    } catch {
+      spawnRouter();
+    }
+    await waitForUrl(routerUrl, 10_000);
+  })();
 }
 
 function stop9router(): void {
@@ -156,8 +171,9 @@ async function main() {
 
   // Run the local 9router alongside the backend — when 9router is one of
   // the providers this deployment exposes (AUTERE_PROVIDER, first = default).
+  let routerReady: Promise<void> = Promise.resolve();
   if (parseProviderList(config.piProvider).includes('9router')) {
-    start9router();
+    routerReady = start9router();
     process.on('SIGTERM', stop9router);
     process.on('SIGINT', stop9router);
     process.on('exit', stop9router);
@@ -183,10 +199,10 @@ async function main() {
   createMonitorServer(config.port, pm, scheduler);
 
   // Continue the sessions a previous process recorded as mid-turn when it was
-  // shut down. Delayed so the provider/router is up before agents respawn.
+  // shut down. Wait for the local router to answer instead of a fixed sleep;
   // --new-session means "never resume sessions", which this is.
   if (!config.newSession) {
-    setTimeout(() => { void resumeInterruptedSessions(pm); }, 10_000).unref();
+    void routerReady.then(() => resumeInterruptedSessions(pm));
   }
 
   // A stray rejection in an async handler must never take the server down

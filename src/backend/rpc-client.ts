@@ -56,16 +56,19 @@ export function sandboxContainerName(name: string | undefined, sessionFile: stri
  * container's own docker name (hostname is the short id by default, so ask
  * the daemon and fall back to the hostname when the socket is unreachable).
  */
+let ownContainerNameCache: string | null = null;
+
 function ownContainerName(): string {
+  if (ownContainerNameCache) return ownContainerNameCache;
   const host = hostname();
-  if (!existsSync('/.dockerenv')) return 'autere';
+  if (!existsSync('/.dockerenv')) return (ownContainerNameCache = 'autere');
   try {
     const name = execFileSync('docker', ['inspect', '--format', '{{.Name}}', host], {
       encoding: 'utf-8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'],
     }).trim();
-    if (name) return name.replace(/^\//, '');
+    if (name) return (ownContainerNameCache = name.replace(/^\//, ''));
   } catch {}
-  return host || 'autere';
+  return (ownContainerNameCache = host || 'autere');
 }
 
 // ── Types ──
@@ -173,6 +176,7 @@ export class MonitorRpcClient {
   private pendingRequests: Map<string, PendingRequest> = new Map();
   private requestId = 0;
   private stderr = '';
+  private static readonly MAX_STDERR_CHARS = 64 * 1024;
   private exitError: Error | null = null;
   private options: RpcClientOptions;
   /** Spawn opts (cwd/workdirs) — Sessions view reads them for editing. */
@@ -401,7 +405,7 @@ export class MonitorRpcClient {
     // Route pi's stderr through autere's logger (→ err.log) with process identification
     childProcess.stderr?.on('data', (data: Buffer) => {
       const text = data.toString();
-      this.stderr += text;
+      this.stderr = (this.stderr + text).slice(-MonitorRpcClient.MAX_STDERR_CHARS);
       for (const raw of text.split('\n')) {
         const line = raw.replace(/\r$/, '');
         if (line) this.piLog!.warn(`[pi-stderr] ${line}`);
@@ -424,6 +428,7 @@ export class MonitorRpcClient {
 
     childProcess.once('error', (error: Error) => {
       if (this.process !== childProcess) return;
+      this.process = null;
       const processError = new Error(
         `Agent process error: ${error.message}. Stderr: ${this.stderr}`
       );
@@ -450,8 +455,25 @@ export class MonitorRpcClient {
       }
     );
 
-    // Wait for process to initialize
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    // Wait for the spawn handshake (or an immediate failure) instead of a
+    // fixed 500ms sleep.
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        childProcess.off('spawn', onSpawn);
+        childProcess.off('error', onFailure);
+        childProcess.off('exit', onFailure);
+        if (err) reject(err); else resolve();
+      };
+      const onSpawn = () => finish();
+      const onFailure = () => finish(this.exitError ?? new Error('Agent process failed to start'));
+      if (childProcess.exitCode !== null) { onFailure(); return; }
+      childProcess.once('spawn', onSpawn);
+      childProcess.once('error', onFailure);
+      childProcess.once('exit', onFailure);
+    });
 
     // The 'exit' handler clears this.process — a fast-failing spawn (docker
     // socket missing) would make this read `null.exitCode`. Treat null as

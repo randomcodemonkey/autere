@@ -5,7 +5,7 @@
  * no layout work per token, and the mermaid bundle (~1 MB gzipped plus its
  * layout engines) is only fetched on the first click.
  */
-import React, { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { Modal } from './Modal';
 

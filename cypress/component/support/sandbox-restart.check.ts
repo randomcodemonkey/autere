@@ -70,7 +70,7 @@ try {
   if (!resolved) { console.log('✗ no session file resolved after create'); process.exit(1); }
   const saved = JSON.parse(readFileSync(join(envsDir, 'tester', 'spawn-opts.json'), 'utf-8'));
   assert('spawn opts persisted under the resolved session file',
-    JSON.stringify(saved[resolved]) === JSON.stringify({ cwd: wd, workdirs: [wd] }));
+    saved[resolved]?.cwd === wd && JSON.stringify(saved[resolved]?.workdirs) === JSON.stringify([wd]));
 
   // Resume the same file WITHOUT opts → must inherit cwd+workdirs.
   // Assert on UserSession's rpc spawn options (what the docker wrapper gets).

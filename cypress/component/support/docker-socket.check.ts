@@ -35,12 +35,12 @@ check('create chat+sock', users.createUser({ username: 'chatty', password: 'pass
 check('chat denied', users.getUserMountDockerSocket('chatty') === false);
 
 // grant then demote → cleared; demote with no explicit flag → also cleared
-check('demote clears sock', await users.updateUser('rooty', 'rooty', { role: 'chat' }) === null && users.getUserMountDockerSocket('rooty') === false);
-await users.updateUser('rooty', 'rooty', { role: 'admin' });
+check('demote clears sock', await users.updateUser('rooty', { role: 'chat' }) === null && users.getUserMountDockerSocket('rooty') === false);
+await users.updateUser('rooty', { role: 'admin' });
 (users as any).setMountDockerSocket?.('rooty', true);
-await users.updateUser('rooty', 'rooty', { mountDockerSocket: true });
+await users.updateUser('rooty', { mountDockerSocket: true });
 check('re-grant admin ok', users.getUserMountDockerSocket('rooty') === true);
-await users.updateUser('rooty', 'rooty', { role: 'chat' });
+await users.updateUser('rooty', { role: 'chat' });
 check('role-patch-only clears', users.getUserMountDockerSocket('rooty') === false);
 
 // persisted registry roundtrip

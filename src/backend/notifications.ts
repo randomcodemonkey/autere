@@ -12,6 +12,7 @@
 
 import { existsSync, readFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
+import { lookup } from 'node:dns/promises';
 import { createTransport } from 'nodemailer';
 import webpush from 'web-push';
 import { AUTERE_DIR, USER_SETTINGS_DIR } from './constants.js';
@@ -94,27 +95,47 @@ function writeSubscriptions(user: string, subs: StoredSubscription[]): void {
   writePrivateFile(file, JSON.stringify(subs, null, 2));
 }
 
+function isPrivateHost(host: string): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.localhost')) return true;
+  // Literal private / loopback / link-local IPv4 and IPv6 ranges
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254)) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (h.includes(':')) {
+    if (h === '::' || h === '::1' || /^f[cd]/.test(h) || /^fe[89ab]/.test(h)) return true;
+    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(h);
+    if (mapped) return isPrivateHost(mapped[1]);
+  }
+  return false;
+}
+
 /** Push services live on public HTTPS hosts; anything else is either a bug
  *  or an attempt to make the backend fetch an internal address (SSRF). */
 function isPublicPushEndpoint(raw: string): boolean {
   let u: URL;
   try { u = new URL(raw); } catch { return false; }
   if (u.protocol !== 'https:' || !u.hostname) return false;
-  const host = u.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  if (host === 'localhost' || host.endsWith('.localhost')) return false;
-  // Literal private / loopback / link-local IPv4 and IPv6 ranges
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254)) return false;
-    if (a === 172 && b >= 16 && b <= 31) return false;
-    if (a === 192 && b === 168) return false;
-    if (a >= 224) return false;
+  return !isPrivateHost(u.hostname);
+}
+
+/** Async variant: also resolves the hostname so public names pointing at
+ *  private addresses (or DNS-rebound names) are rejected. */
+async function isPublicPushEndpointResolved(raw: string): Promise<boolean> {
+  if (!isPublicPushEndpoint(raw)) return false;
+  const host = new URL(raw).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  try {
+    const addrs = await lookup(host, { all: true, verbatim: true });
+    return addrs.length > 0 && addrs.every((a) => !isPrivateHost(a.address));
+  } catch {
+    return false;
   }
-  if (host.includes(':') && (host === '::1' || /^f[cd]/.test(host) || /^fe[89ab]/.test(host))) return false;
-  // ponytail: no DNS resolution — a public name resolving to a private IP
-  // still gets through; add resolve+check if that ever matters here.
-  return true;
 }
 
 /** Shape check for a browser PushSubscription — an error message or null. */
@@ -125,6 +146,16 @@ export function validateSubscription(sub: unknown): string | null {
   if (!isPublicPushEndpoint(s.endpoint)) return 'subscription.endpoint must be a public https URL';
   if (typeof s.keys?.p256dh !== 'string' || !s.keys.p256dh) return 'subscription.keys.p256dh is required';
   if (typeof s.keys?.auth !== 'string' || !s.keys.auth) return 'subscription.keys.auth is required';
+  return null;
+}
+
+/** Full subscription validation including DNS resolution of the endpoint. */
+export async function validateSubscriptionResolved(sub: unknown): Promise<string | null> {
+  const err = validateSubscription(sub);
+  if (err) return err;
+  if (!await isPublicPushEndpointResolved((sub as { endpoint: string }).endpoint)) {
+    return 'subscription.endpoint must resolve to a public address';
+  }
   return null;
 }
 
@@ -266,6 +297,10 @@ export async function sendNotification(
     });
     for (const sub of subs) {
       try {
+        if (!await isPublicPushEndpointResolved(sub.endpoint)) {
+          log.notifications.warn(`Refusing push to non-public endpoint for "${user}"`);
+          continue;
+        }
         await webpush.sendNotification(sub, body, { vapidDetails: loadVapid(), TTL: 24 * 3600 });
         sent++;
       } catch (err: any) {

@@ -22,6 +22,7 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'http';
+import { splitModelKey } from './model-defs.js';
 import { createHash } from 'crypto';
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'fs';
 import { basename, join, sep } from 'path';
@@ -309,9 +310,9 @@ function resolveSessionRef(user: string, value: string, pm: ProcessManager): str
 export function parseModelRef(value: unknown): { provider: string; modelId: string } | null {
   if (typeof value !== 'string') return null;
   const ref = value.trim();
-  const slash = ref.indexOf('/');
-  if (slash <= 0 || slash === ref.length - 1) return null;
-  return { provider: ref.slice(0, slash), modelId: ref.slice(slash + 1) };
+  if (ref.indexOf('/') <= 0 || ref.endsWith('/')) return null;
+  const { provider, id } = splitModelKey(ref);
+  return provider && id ? { provider, modelId: id } : null;
 }
 
 // ── AG-UI message mapping (MESSAGES_SNAPSHOT) ──

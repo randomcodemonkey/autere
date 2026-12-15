@@ -214,7 +214,7 @@ assert.throws(() => buildActivityEvent({ activityType: 'x', content: { big: 'y'.
 
 // ── emitAguiActivity: only a live run receives an activity ──
 const sessionFile = '/env/sessions/abc.jsonl';
-const fakePm: any = { findSession: (user: string, id: string) => (id === 'sess-1' ? { sessionFile } : null) };
+const fakePm: any = { findSession: (_user: string, id: string) => (id === 'sess-1' ? { sessionFile } : null) };
 const written: any[] = [];
 const writers = new Map<string, any>([
   ['alice::thread-1', { user: 'alice', file: '/elsewhere/sessions/other.jsonl', write: (e: any) => written.push(['wrong', e]) }],
