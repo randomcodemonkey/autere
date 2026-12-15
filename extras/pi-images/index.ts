@@ -138,6 +138,10 @@ export function transformChatPayload(body: any): { mutated: boolean; freshImage:
 		if (m?.role === "assistant") lastAssistant = i;
 		if (m?.role === "user") lastUser = i;
 	});
+	// Structural detection during the walk only - never string-match the
+	// serialized body for "image_url": text messages may legitimately contain
+	// that literal (e.g. source code in context) and would force bogus
+	// non-streaming.
 	let needsStreamFix = false;
 	for (let i = 0; i < msgs.length; i++) {
 		const m = msgs[i];
@@ -163,6 +167,8 @@ export function transformChatPayload(body: any): { mutated: boolean; freshImage:
 			}
 		}
 	}
+	// Only a fresh (un-evicted) image demotes this single request to
+	// non-streaming; evicted history streams normally.
 	if (needsStreamFix && body.stream) {
 		body.stream = false;
 		delete body.stream_options;
@@ -171,13 +177,18 @@ export function transformChatPayload(body: any): { mutated: boolean; freshImage:
 	return { mutated, freshImage };
 }
 
-/** fetch wrapper: converts the non-streaming JSON response of a payload demoted by transformChatPayload() back into the SSE stream pi-ai expects. Every other request passes through untouched. */
+/** fetch wrapper: image requests go out non-streaming (JSON re-served as SSE); also scrubs reasoning_effort:"none" (upstream 400s on it). */
 const scrubFetch: typeof globalThis.fetch = async (url, init) => {
 	const prev = fetchTarget();
 	try {
-		if (typeof init?.body === "string" && init.body.includes('"messages"') && init.body.includes('"stream":false')) {
+		if (typeof init?.body === "string" && init.body.includes('"messages"')) {
 			const body = JSON.parse(init.body);
-			if (Array.isArray(body?.messages) && body.stream === false) {
+			// Demotion must happen at the wire, not in before_provider_request:
+			// changing params.stream before the SDK call makes the OpenAI SDK
+			// parse the response as JSON instead of an SSE stream.
+			const wasStreaming = body.stream === true;
+			const { mutated, freshImage } = transformChatPayload(body);
+			if (freshImage && wasStreaming) {
 				const headers: Record<string, string> = {};
 				const src: any = init.headers ?? {};
 				if (typeof src.forEach === "function") {
@@ -194,7 +205,7 @@ const scrubFetch: typeof globalThis.fetch = async (url, init) => {
 				headers.accept = "application/json";
 				// prev, never globalThis.fetch: the wrapper IS the global during a
 				// session, so recursing into it would re-enter the transform.
-				const resp = await prev(url, { ...init, headers });
+				const resp = await prev(url, { method: "POST", headers, body: JSON.stringify(body) });
 				const ct = resp.headers.get("content-type") ?? "";
 				if (resp.ok && ct.includes("json")) {
 					const j = await resp.json();
@@ -206,6 +217,9 @@ const scrubFetch: typeof globalThis.fetch = async (url, init) => {
 				}
 				return resp;
 			}
+			// Untouched request: pass the original string through - no
+			// re-serialization cost for the (common) image-free case.
+			return mutated ? prev(url, { ...init, body: JSON.stringify(body) }) : prev(url, init);
 		}
 	} catch {
 		/* fall through to plain fetch */
@@ -570,12 +584,9 @@ export async function generateViaCodexImages(
 
 export default function (pi: ExtensionAPI) {
 	if (STREAM_FIX_ENABLED) {
-		// Payload mutations run through pi's provider hook; the global fetch
-		// wrapper only translates the demoted non-streaming response back to SSE.
-		pi.on("before_provider_request", (event: any) => {
-			if (event?.payload) transformChatPayload(event.payload);
-			return event?.payload;
-		});
+		// Global wire-level interception: works for every provider/router and
+		// every pi version, no provider re-registration (which used to pin a
+		// vendored 0.85.x pi-ai stream and break tools on pi >= 0.86).
 		installStreamFix();
 	}
 
