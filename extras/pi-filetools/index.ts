@@ -212,22 +212,23 @@ export default function (pi: any) {
 		return false;
 	};
 
-	// Another bash command could have produced this change when its window
-	// covers the file's mtime (or our interval for a deletion). Only the
-	// current command itself is excluded; a parallel command in the same
-	// session is just as ambiguous.
-	const commandAmbiguous = (at: number | null, windowStart: number, windowEnd: number, ownCmdId: string): boolean => {
+	// Another bash command whose window overlaps ours could have produced any
+	// change our sweep sees. Compare command windows, not file mtimes: coarse
+	// mtime resolution on some filesystems can round a file's mtime just
+	// outside a concurrent command's window. Only the current command itself
+	// is excluded; a parallel command in the same session is just as ambiguous.
+	const commandAmbiguous = (windowStart: number, windowEnd: number, ownCmdId: string): boolean => {
 		const now = Date.now();
 		for (const [id, c] of activeCmds) {
 			if (id === ownCmdId) continue;
 			if (now - c.start > CMD_STALE_MS) continue;
-			if (at !== null ? c.start <= at + CLOCK_SKEW_MS : c.start <= windowEnd + CLOCK_SKEW_MS) return true;
+			if (c.start <= windowEnd + CLOCK_SKEW_MS) return true;
 		}
 		for (const c of completedCmds) {
 			// A command that ended before our baseline snapshot cannot have
 			// written anything our sweep sees as changed.
 			if (c.end <= windowStart) continue;
-			if (at !== null ? (c.start <= at + CLOCK_SKEW_MS && at <= c.end) : c.start <= windowEnd) return true;
+			if (c.start <= windowEnd + CLOCK_SKEW_MS) return true;
 		}
 		return false;
 	};
@@ -453,7 +454,7 @@ export default function (pi: any) {
 		loadLedger();
 		const skipClaimed = (path: string, at: number | null): boolean =>
 			pathClaimed(path, at, windowStart, windowEnd) ||
-			commandAmbiguous(at, windowStart, windowEnd, snap.cmdId);
+			commandAmbiguous(windowStart, windowEnd, snap.cmdId);
 		for (const [path, oldContent] of snap.candidates) {
 			let newContent: string | null = null;
 			let mtimeMs: number | null = null;
