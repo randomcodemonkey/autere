@@ -226,8 +226,12 @@ export default function (pi: any) {
 		}
 		for (const c of completedCmds) {
 			// A command that ended before our baseline snapshot cannot have
-			// written anything our sweep sees as changed.
-			if (c.end <= windowStart) continue;
+			// written anything our sweep sees as changed. Compare strictly:
+			// timestamps are millisecond-granular, so c.end === windowStart
+			// can still be a command that ended after the snapshot in the
+			// same tick (fast CI tests); treating equal as "before" lets the
+			// creation leak into our sweep.
+			if (c.end < windowStart) continue;
 			if (c.start <= windowEnd + CLOCK_SKEW_MS) return true;
 		}
 		return false;
@@ -452,14 +456,17 @@ export default function (pi: any) {
 		const windowStart = snap.at;
 		const windowEnd = Date.now();
 		loadLedger();
-		const skipClaimed = (path: string, at: number | null): boolean =>
-			pathClaimed(path, at, windowStart, windowEnd) ||
-			commandAmbiguous(windowStart, windowEnd, snap.cmdId);
+		// Decide ambiguity once for the sweep and use it as a hard skip:
+		// pathClaimed alone matches only same-mtime claims, and on coarse
+		// filesystems the other command's claim mtime can differ from ours.
+		const ambiguous = commandAmbiguous(windowStart, windowEnd, snap.cmdId);
+		const skip = (path: string, at: number | null): boolean =>
+			ambiguous || pathClaimed(path, at, windowStart, windowEnd);
 		for (const [path, oldContent] of snap.candidates) {
 			let newContent: string | null = null;
 			let mtimeMs: number | null = null;
 			try { const st = statSync(path); mtimeMs = st.mtimeMs; newContent = readText(path, st.size); } catch {}
-			if (skipClaimed(path, mtimeMs)) { updateCache(path, newContent); continue; }
+			if (skip(path, mtimeMs)) { updateCache(path, newContent); continue; }
 			emit(path, oldContent ?? contentCache.get(path)?.content, newContent, oldContent !== undefined || contentCache.has(path), "bash");
 		}
 		// 2) Sweep the cwd tree (and every cd'd-into tree) for changes the
@@ -484,7 +491,7 @@ export default function (pi: any) {
 			// Claimed elsewhere, or ambiguous because another command was
 			// running at the change time. Keep our cache consistent with what
 			// is actually on disk so a later command does not claim it.
-			if (skipClaimed(path, a ? a.mtimeMs : null)) {
+			if (skip(path, a ? a.mtimeMs : null)) {
 				if (a) updateCache(path, readText(path, a.size));
 				else updateCache(path, null);
 				continue;
