@@ -88,10 +88,11 @@ export default function (pi: any) {
 	type PathClaim = { ts: number; mtime: number | null };
 	const pathClaims = new Map<string, PathClaim[]>();
 	const activeClaims = new Map<string, { session: string; path: string; ts: number }>();
-	const activeCmds = new Map<string, { session: string; start: number }>();
-	const completedCmds: { session: string; start: number; end: number }[] = [];
+	const activeCmds = new Map<string, { session: string; start: number; seq: number }>();
+	const completedCmds: { session: string; start: number; end: number; endSeq: number }[] = [];
 	let ledgerOffset = 0;
 	let lastPrune = 0;
+	let ledgerSeq = 0;
 
 	const addPathClaim = (path: string, ts: number, mtime: number | null): void => {
 		const arr = pathClaims.get(path) || [];
@@ -102,6 +103,7 @@ export default function (pi: any) {
 
 	const resetLedger = (): void => {
 		ledgerOffset = 0;
+		ledgerSeq = 0;
 		pathClaims.clear();
 		activeClaims.clear();
 		activeCmds.clear();
@@ -145,6 +147,7 @@ export default function (pi: any) {
 			ledgerOffset += Buffer.byteLength(complete, "utf-8");
 			for (const line of complete.split("\n")) {
 				if (!line.trim()) continue;
+				ledgerSeq++;
 				try {
 					const e = JSON.parse(line);
 					if (!e || typeof e !== "object") continue;
@@ -168,12 +171,12 @@ export default function (pi: any) {
 							if (e.id) activeClaims.delete(e.id);
 							break;
 						case "cmd-start":
-							if (e.id) activeCmds.set(e.id, { session: String(e.session || ""), start: Number(e.ts) || 0 });
+							if (e.id) activeCmds.set(e.id, { session: String(e.session || ""), start: Number(e.ts) || 0, seq: ledgerSeq });
 							break;
 						case "cmd-end": {
 							const c = e.id ? activeCmds.get(e.id) : undefined;
 							if (e.id) activeCmds.delete(e.id);
-							if (c) completedCmds.push({ session: c.session, start: c.start, end: Number(e.ts) || c.start });
+							if (c) completedCmds.push({ session: c.session, start: c.start, end: Number(e.ts) || c.start, endSeq: ledgerSeq });
 							break;
 						}
 					}
@@ -219,6 +222,7 @@ export default function (pi: any) {
 	// is excluded; a parallel command in the same session is just as ambiguous.
 	const commandAmbiguous = (windowStart: number, windowEnd: number, ownCmdId: string): boolean => {
 		const now = Date.now();
+		const ownSeq = activeCmds.get(ownCmdId)?.seq;
 		for (const [id, c] of activeCmds) {
 			if (id === ownCmdId) continue;
 			if (now - c.start > CMD_STALE_MS) continue;
@@ -226,12 +230,13 @@ export default function (pi: any) {
 		}
 		for (const c of completedCmds) {
 			// A command that ended before our baseline snapshot cannot have
-			// written anything our sweep sees as changed. Compare strictly:
-			// timestamps are millisecond-granular, so c.end === windowStart
-			// can still be a command that ended after the snapshot in the
-			// same tick (fast CI tests); treating equal as "before" lets the
-			// creation leak into our sweep.
+			// written anything our sweep sees as changed. Timestamps are
+			// millisecond-granular: when end === windowStart, use ledger
+			// order so a fast sequential command (same tick, earlier seq) is
+			// not ambiguous, while a command that overlapped us in that tick
+			// still is.
 			if (c.end < windowStart) continue;
+			if (c.end === windowStart && ownSeq !== undefined && c.endSeq < ownSeq) continue;
 			if (c.start <= windowEnd + CLOCK_SKEW_MS) return true;
 		}
 		return false;
