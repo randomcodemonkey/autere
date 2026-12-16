@@ -25,7 +25,7 @@ import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { isDeepStrictEqual } from 'node:util';
 import { ProcessManager, spawnOpts } from './process-manager.js';
-import { canTalk, forgetSession, linksOf, relationship, setPeers } from './session-links.js';
+import { canTalk, forgetSession, linkParent, linksOf, relationship, setPeers } from './session-links.js';
 import { MIN_QUERY, SEARCH_LIMIT, searchEntries } from './session-search.js';
 
 /** Above this the search reads the tail window instead of the whole session file. */
@@ -417,6 +417,7 @@ async function runHandler(route: RouteDef, match: RegExpMatchArray | null, c: Ct
 
 import { MonitorRpcClient } from './rpc-client.js';
 import { cleanProviderError } from './error-text.js';
+import { workdirsForActor } from './session-workdirs.js';
 
 export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?: Scheduler): ReturnType<typeof createServer> {
   // Base URL the pi-autere extension uses to reach this server (persisted
@@ -1066,6 +1067,24 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       // second read on a consumed stream would hang forever.
       const body = await readBody(c.req).catch(() => ({}) as any);
 
+      // An agent tool creates a session on behalf of its calling session.
+      // Require that live process: its workdirs and sandbox are the ceiling
+      // for the new session (never trust client-supplied paths for this).
+      const fromSession = typeof body?.fromSession === 'string' ? body.fromSession.trim() : '';
+      let actorId: string | null = null;
+      let actorWorkdirs: string[] = [];
+      if (fromSession) {
+        const actorInfo = pm.findSession(c.user, fromSession, c.viewed);
+        const actorFile = actorInfo?.sessionFile ?? findSessionFileBySessionId(c.user, fromSession);
+        const actor = actorFile ? pm.get(c.user, actorFile) : undefined;
+        if (!actor) {
+          sendJSON(c.res, { success: false, error: `Requesting session "${fromSession}" is not running` }, 409);
+          return;
+        }
+        actorId = actorInfo?.id ?? actor.state.sessionState.sessionId ?? fromSession;
+        actorWorkdirs = actor.rpc.getWorkdirs();
+      }
+
       // Admin-only: scope the new pi session to working directories (the
       // sandbox work area — the cwd the docker-wrapped pi process runs in,
       // translated by planSandboxMounts into the container's $HOME/work/…
@@ -1076,7 +1095,11 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       const rawWorkdirs = Array.isArray(body?.workdirs)
         ? body.workdirs
         : (body?.workdir !== undefined ? [body.workdir] : []);
-      if (rawWorkdirs.length > 0) {
+      if (actorId) {
+        const check = workdirsForActor(c.user, rawWorkdirs, actorWorkdirs);
+        if (check.error) { sendJSON(c.res, { success: false, error: check.error }, check.status || 403); return; }
+        workdirs = check.workdirs;
+      } else if (rawWorkdirs.length > 0) {
         const check = validateWorkdirs(c.user, rawWorkdirs);
         if (check.error) { sendJSON(c.res, { success: false, error: check.error }, check.status!); return; }
         if (check.list?.length) workdirs = check.list;
@@ -1085,8 +1108,12 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       // Sandbox docker.sock opt-in (admin feature). Even when the form
       // requests it, the USER's granted permission is what enables the
       // mount — the checkbox only rises to "ask", permission lives in the
-      // user registry (Users card).
-      const mountDockerSocket = !!body?.mountDockerSocket && getUserMountDockerSocket(c.user);
+      // user registry (Users card). Agent-created sessions never request it.
+      if (actorId && body?.mountDockerSocket) {
+        sendJSON(c.res, { success: false, error: 'Agent-created sessions cannot mount the host docker.sock' }, 403);
+        return;
+      }
+      const mountDockerSocket = !actorId && !!body?.mountDockerSocket && getUserMountDockerSocket(c.user);
 
       // Persona for the new session — validated BEFORE creating anything,
       // so an invalid id fails cleanly without leaving a stray session.
@@ -1179,15 +1206,20 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       }
 
       // Only the REQUESTING client follows the new session — every other
-      // client keeps viewing its own session (parallel processes now).
-      setClientSession(c.user, c.clientId, state.sessionFile);
-      setLastSession(c.user, c.token, state.sessionFile);
+      // client keeps viewing its own session (parallel processes now). An
+      // agent-created session is a child of the requesting session and must
+      // not steal the agent token's / tab's binding.
+      if (!actorId) {
+        setClientSession(c.user, c.clientId, state.sessionFile);
+        setLastSession(c.user, c.token, state.sessionFile);
+      }
       const viewedNow = viewedSessions(c.user);
 
       // Bind the chosen persona (if any) to the new session — the
       // pi-personas extension puts it into the system prompt every turn.
       setActivePersona(c.user, state.sessionFile, persona);
       state.persona = persona ? { id: persona.id, name: persona.name } : null;
+      if (actorId && state.sessionId) linkParent(c.user, state.sessionId, actorId);
 
       // Broadcast the updated sessions list (the new entry is file-less
       // until the first message) to all of the user's clients.

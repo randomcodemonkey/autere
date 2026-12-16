@@ -252,8 +252,15 @@ export class ProcessManager {
           if (m?.provider && m?.id) saveSpawnOpts(user, resolvedFile, { model: `${m.provider}/${m.id}` });
         }
         // Remember creation-time spawn opts (New Session modal) so restarts
-        // keep the same workdir. Only persisted when the caller supplied them.
-        if (opts.cwd || opts.workdirs) saveSpawnOpts(user, resolvedFile, { cwd: opts.cwd, workdirs: opts.workdirs });
+        // keep the same workdir and docker.sock choice. Only persisted when
+        // the caller supplied them.
+        if (opts.cwd || opts.workdirs || opts.mountDockerSocket !== undefined) {
+          saveSpawnOpts(user, resolvedFile, {
+            cwd: opts.cwd,
+            workdirs: opts.workdirs,
+            ...(opts.mountDockerSocket !== undefined ? { mountDockerSocket: opts.mountDockerSocket } : {}),
+          });
+        }
         if (opts.sessionName) saveSpawnOpts(user, resolvedFile, { sessionName: opts.sessionName });
         const dupe = map.get(resolvedFile);
         if (dupe && dupe !== session) {

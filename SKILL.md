@@ -473,7 +473,11 @@ extras/pi-autere/      # pi extension: agent-facing autere API — schedule/list
                        # session -> Messaging), report its own model/provider and
                        # runtime status (autere_session_state: id, name, provider,
                        # model, thinking level, idle/active, context usage, cwd),
-                       # bind a
+                       # create a standalone session (autere_create_session: optional
+                       # name + initial prompt; always inherits the calling session's
+                       # workdirs/sandbox, optional workdirs must be a subset of the
+                       # calling session's workdirs, linked as a child session; never
+                       # mounts docker.sock or widens the sandbox), bind a
                        # persona to the calling session (autere_persona: list /
                        # name-or-id / "none"; pi-personas re-reads the binding
                        # every turn, so a switch applies on the next turn), send an

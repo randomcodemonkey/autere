@@ -8,6 +8,7 @@
  *   autere_find_sessions      — sessions and their latest messages
  *   autere_find_models        — models this session can run, by provider/id
  *   autere_session_state      — this session's provider, model and status
+ *   autere_create_session     — create a new session within this session's workdirs
  *   autere_session_changes  — files changed in a session (Changes tab log)
  *   autere_send_to_session    — deliver a message to another session
  *   autere_persona            — list personas / bind one to this session
@@ -521,6 +522,62 @@ export default function (pi: ExtensionAPI) {
 				`cwd: ${state.cwd ?? "(unknown)"}`,
 			];
 			return ok(lines.join("\n"), state);
+		},
+	});
+
+	pi.registerTool({
+		name: "autere_create_session",
+		label: "Create session",
+		promptSnippet: "autere_create_session — create a new session (same workdirs/sandbox as this session)",
+		description:
+			"Create a new standalone session (not a scheduled task). The new session inherits the requesting session's workdirs and sandbox, and may optionally narrow workdirs to a subset of the requesting session's own workdirs — it can never use other directories or escape the sandbox.\n\n" +
+			"`name` is optional; omit it to auto-name like the dashboard's new-session dialog. `initialPrompt`, when given, is sent as the new session's first user message. Returns the new session id; the new session is linked as a child of this session so you can message it later with autere_send_to_session.",
+		parameters: Type.Object({
+			name: Type.Optional(Type.String({ description: "Session name (omit for an auto-generated name)" })),
+			initialPrompt: Type.Optional(Type.String({ description: "First user message sent to the new session" })),
+			workdirs: Type.Optional(Type.Array(Type.String(), {
+				description: "Optional subset of the requesting session's workdirs; omit to inherit all of them. Paths outside the requesting session's workdirs are rejected.",
+			})),
+		}),
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			const sessionId = currentSessionId(ctx);
+			if (!sessionId) throw new Error("no session context here — autere_create_session needs the calling session");
+			const sessionName = String(params.name ?? "").trim();
+			const workdirs = Array.isArray(params.workdirs) ? params.workdirs.map(String).filter(Boolean) : [];
+			const res = await api("POST", "/sessions", {
+				...(sessionName ? { sessionName } : {}),
+				...(workdirs.length ? { workdirs } : {}),
+				fromSession: sessionId,
+			}, signal);
+			const createdId = res?.sessionState?.sessionId
+				?? (typeof res?.navigateUrl === "string" ? res.navigateUrl.split("/").pop() : undefined);
+			if (!createdId) throw new Error("autere did not return the new session id");
+			const prompt = String(params.initialPrompt ?? "").trim();
+			let promptSent = false;
+			let promptError: string | undefined;
+			if (prompt) {
+				try {
+					await api("POST", "/session/messages", {
+						sessionId: createdId,
+						message: prompt,
+						type: "prompt",
+						fromSession: sessionId,
+					}, signal);
+					promptSent = true;
+				} catch (err: any) {
+					promptError = String(err?.message || err);
+				}
+			}
+			const createdName = res?.sessionState?.sessionName ?? (sessionName || null);
+			const lines = [`Created session ${createdId}${createdName ? ` "${createdName}"` : ""}.`];
+			if (prompt) lines.push(promptError ? `Initial prompt failed: ${promptError}` : "Initial prompt sent.");
+			return ok(lines.join("\n"), {
+				sessionId: createdId,
+				sessionName: createdName,
+				sessionFile: res?.sessionState?.sessionFile ?? null,
+				initialPromptSent: promptSent,
+				...(promptError ? { initialPromptError: promptError } : {}),
+			});
 		},
 	});
 

@@ -40,7 +40,7 @@ import { cleanProviderError } from './error-text.js';
  *  interactive sessions AND scheduled-task runs so both inherit the same
  *  environment. Workdirs request sandboxing explicitly, even when the
  *  user's sandbox setting is off. Returns {} for host spawns. */
-export function sandboxSpawnOptions(user: string, piEnvDir: string, cwd: string | undefined, workdirs: string[] | undefined): Partial<RpcClientOptions> {
+export function sandboxSpawnOptions(user: string, piEnvDir: string, cwd: string | undefined, workdirs: string[] | undefined, mountDockerSocket = false): Partial<RpcClientOptions> {
   let image = resolveSandboxImage(user, getUserSetting(user, 'piSandboxImage', ''), process.env.AUTERE_SANDBOX_IMAGE);
   if (!image && workdirs?.length) {
     image = process.env.AUTERE_SANDBOX_IMAGE?.trim() || DEFAULT_SANDBOX_IMAGE;
@@ -57,7 +57,7 @@ export function sandboxSpawnOptions(user: string, piEnvDir: string, cwd: string 
   ensureSandboxGitconfig(homeVolume, image);
   const plan = planSandboxMounts(user, cwd || process.cwd(), piEnvDir, homeVolume, workdirs);
   ensureVolumeSubpaths(plan.mounts, image);
-  return { sandboxImage: image, sandboxMounts: plan.mounts, sandboxWorkingDir: plan.cwd, sandboxEnv: sandboxSharedEnv(), sandboxDockerSocket: getUserMountDockerSocket(user) };
+  return { sandboxImage: image, sandboxMounts: plan.mounts, sandboxWorkingDir: plan.cwd, sandboxEnv: sandboxSharedEnv(), sandboxDockerSocket: mountDockerSocket && getUserMountDockerSocket(user) };
 }
 import { sendNotification } from './notifications.js';
 import { API } from '../shared/api-paths.js';
@@ -266,7 +266,7 @@ export class UserSession {
     // Default: sandbox every session (autere sandbox image). Override via the
     // piSandboxImage setting, AUTERE_SANDBOX_IMAGE env (off/none/disabled
     // runs pi on the host).
-    const sandbox = sandboxSpawnOptions(user, piEnvDir, rpcOptions.cwd, rpcOptions.workdirs);
+    const sandbox = sandboxSpawnOptions(user, piEnvDir, rpcOptions.cwd, rpcOptions.workdirs, rpcOptions.mountDockerSocket === true);
     // Bind the process to its session: --session <file> when resuming, or a
     // brand-new session when sessionFile is null (auto-named in start()).
     const args = [...(rpcOptions.args || [])];

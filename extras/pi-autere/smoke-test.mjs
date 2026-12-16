@@ -15,7 +15,7 @@ process.env.AUTERE_PI_ENVS_DIR = join(root, "pi-envs");
 process.env.PI_CODING_AGENT_DIR = envDir;
 
 // ── Stub autere backend ──
-const state = { tasks: [], runs: [], sessions: [], sent: [], notified: [], notifyDisabled: false, busy: false, auth: new Set(), calls: [], persona: null };
+const state = { tasks: [], runs: [], sessions: [], createdSessions: [], sent: [], notified: [], notifyDisabled: false, busy: false, auth: new Set(), calls: [], persona: null };
 let taskSeq = 0;
 let runSeq = 0;
 
@@ -59,6 +59,25 @@ const server = createServer((req, res) => {
         { provider: "9router", id: "mimo-v2.5-all", name: "Mimo" },
         { provider: "openai", id: "gpt-5.1-sol", name: "GPT-5.1 Sol" },
       ]);
+    }
+    if (req.method === "POST" && path === "/sessions") {
+      const id = `s${state.sessions.length + 1}`;
+      const created = {
+        id,
+        sessionName: body.sessionName || null,
+        sessionFile: `${envDir}/sessions/${id}.jsonl`,
+        lastActivity: Date.now(),
+        active: true,
+        streaming: false,
+        relatedTo: body.fromSession ? [body.fromSession] : undefined,
+      };
+      state.sessions.push(created);
+      state.createdSessions.push(body);
+      return json(res, 201, {
+        success: true,
+        navigateUrl: `/session/${id}`,
+        sessionState: { sessionId: id, sessionName: created.sessionName, sessionFile: created.sessionFile },
+      });
     }
     if (req.method === "GET" && path === "/sessions") {
       // mirrors the real route: a tool call is narrowed to related sessions
@@ -175,7 +194,7 @@ try {
   const tools = {};
   const { default: factory } = await import("./index.ts");
   factory({ registerTool: (t) => (tools[t.name] = t) });
-  for (const name of ["autere_schedule_task", "autere_list_tasks", "autere_set_task_enabled", "autere_find_sessions", "autere_find_models", "autere_session_state", "autere_session_changes", "autere_send_to_session", "autere_persona", "send_notification"]) {
+  for (const name of ["autere_schedule_task", "autere_list_tasks", "autere_set_task_enabled", "autere_find_sessions", "autere_find_models", "autere_session_state", "autere_create_session", "autere_session_changes", "autere_send_to_session", "autere_persona", "send_notification"]) {
     assert.ok(tools[name], `${name} registered`);
   }
   const run = (name, params, ctx) => tools[name].execute("call-1", params, undefined, undefined, ctx);
@@ -254,6 +273,18 @@ try {
   const race = await run("autere_send_to_session", { sessionId: "s1", message: "hi" }, ctx);
   assert.strictEqual(race.details.queued, true, "turn started mid-flight → queued, not an error");
   state.busy = false;
+
+  // 7b. create_session — inherits workdirs via fromSession, optional name + prompt
+  const createdSession = await run("autere_create_session", { name: "Worker", initialPrompt: "Do the job" }, ctx);
+  assert.strictEqual(createdSession.details.sessionId, "s4", "new session id returned");
+  assert.strictEqual(createdSession.details.sessionName, "Worker", "name applied");
+  assert.strictEqual(createdSession.details.initialPromptSent, true, "initial prompt sent");
+  assert.deepStrictEqual(state.createdSessions[0], { sessionName: "Worker", fromSession: "s1" }, "create carries fromSession and name only (workdirs inherited)");
+  assert.deepStrictEqual(state.sent[state.sent.length - 1], { sessionId: "s4", message: "Do the job", type: "prompt", fromSession: "s1" }, "initial prompt sent to the new session");
+  const createdNoPrompt = await run("autere_create_session", { name: "No prompt" }, ctx);
+  assert.strictEqual(createdNoPrompt.details.initialPromptSent, false, "no prompt when omitted");
+  assert.strictEqual(state.sent.length, 4, "omitting initialPrompt sends no message");
+  await assert.rejects(run("autere_create_session", { name: "Fail" }, undefined), /no session context/, "missing session context fails");
 
   // 8. send_notification — session defaults to the current one, the 256
   //    character limit fails locally, and a disabled preference is reported
@@ -364,7 +395,7 @@ try {
 
   // 8f. cross-session messaging: only related sessions are listed and reachable
   const listedForAlpha = await run("autere_find_sessions", { limit: 10 }, ctx);
-  assert.deepStrictEqual(listedForAlpha.details.sessions.map((s) => s.id), ["s1", "s3"], "unrelated sessions must be hidden");
+  assert.deepStrictEqual(listedForAlpha.details.sessions.map((s) => s.id), ["s1", "s3", "s4", "s5"], "unrelated sessions must be hidden");
   assert.ok(text(listedForAlpha).includes("[self]") && text(listedForAlpha).includes("[parent]"), text(listedForAlpha));
   const denied = await run("autere_send_to_session", { sessionId: "s2", message: "hi" }, ctx);
   assert.strictEqual(denied.details.delivered, false, "unrelated send must be refused");
