@@ -320,6 +320,7 @@ export function sandboxSharedEnv(): Record<string, string> {
   };
   if (existsSync(`${home}/.config/gitconfig`)) env.GIT_CONFIG_GLOBAL = `${home}/.config/gitconfig`;
   if (process.env.NINE_ROUTER_BASE_URL) env.NINE_ROUTER_BASE_URL = process.env.NINE_ROUTER_BASE_URL;
+  if (process.env.OPENCODE_API_KEY) env.OPENCODE_API_KEY = process.env.OPENCODE_API_KEY;
   return env;
 }
 
