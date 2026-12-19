@@ -111,6 +111,18 @@ describe('IssuesPage', () => {
     });
   });
 
+  it('wraps long code lines on mobile instead of scrolling the cards sideways', () => {
+    // Regression: fenced code kept white-space: pre, so one long log line set
+    // the table's min-content width and the mobile cards scrolled sideways.
+    cy.viewport(390, 800);
+    const code = 'WARNING (MainThread) [homeassistant.components.http] ' + 'a'.repeat(120);
+    cy.mount(<IssuesPage issues={[ISSUE({ content: 'Classifier flagged web-attack\n\n```\n' + code + '\n```' })]} loadError={null} onRefresh={cy.stub().resolves()} />);
+    cy.get('.issue-content pre').should('exist');
+    cy.get('.issues-card .table-responsive').then(($wrap) => {
+      expect($wrap[0].scrollWidth).to.be.at.most($wrap[0].clientWidth + 1);
+    });
+  });
+
   it('shows an empty state and surfaces load errors', () => {
     cy.mount(<IssuesPage issues={[]} loadError={null} onRefresh={cy.stub().resolves()} />);
     cy.get('.issues-empty').should('contain', 'No issues');

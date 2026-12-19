@@ -3653,6 +3653,9 @@ textarea.skills-textarea {
   .issue-content {
     overflow-wrap: anywhere;
   }
+  // Fenced code keeps the UA's white-space: pre, so one long log line set the
+  // table's min-content width and made the mobile cards scroll sideways.
+  .issue-content pre { white-space: pre-wrap; }
   .issue-acknowledged .issue-id { color: var(--c-text-faint); }
   .issue-delete:hover { color: var(--c-danger, var(--c-danger-strong)); }
   // Inline buttons never wrap (adjacent JSX has no whitespace to break at), so
