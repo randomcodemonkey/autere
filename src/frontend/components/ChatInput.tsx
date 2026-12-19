@@ -270,8 +270,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
       // Timeout guard: if the backend event loop is stalled (heavy stream,
       // memory pressure) the request can hang indefinitely — without this
       // the input stays disabled forever and only a UI reload recovers.
+      // Must exceed the backend's worst case: 90s spawn watchdog (docker
+      // sandbox + pi startup on an idle session) + 30s RPC prompt timeout.
       const abort = new AbortController();
-      const timeout = window.setTimeout(() => abort.abort(), 20_000);
+      const timeout = window.setTimeout(() => abort.abort(), 150_000);
       try {
         await apiJSON(API.session.messages, {
           method: 'POST',
@@ -295,7 +297,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
       requestAnimationFrame(() => window.scrollTo(0, 0));
     } catch (err) {
       console.error('Send error:', err);
-      onError?.('Failed to send message.');
+      // An aborted fetch does not cancel the backend — it may still deliver.
+      onError?.((err as { name?: string })?.name === 'AbortError'
+        ? 'No response from the server. The message may still be delivered; check the session.'
+        : 'Failed to send message.');
     } finally {
       setSending(false);
     }
