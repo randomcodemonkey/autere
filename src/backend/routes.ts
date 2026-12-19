@@ -124,6 +124,7 @@ import { buildStreamHistoryFromMessages, lastAssistantModel, readAllMessageEntri
 import { appendSessionInfo, findSessionFileBySessionId } from './sessions.js';
 import { archiveOldSessions } from './session-retention.js';
 import { emitAguiActivity, handleAguiRun } from './agui.js';
+import { classifyForUser, ClassifyInputError } from './classify.js';
 import { corsAllowOrigin, corsHeaders, corsMethods } from './cors.js';
 
 // pi --version, resolved once per backend process (cached — the binary does
@@ -1968,6 +1969,33 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         pm,
         validateWorkdirs,
       });
+    },
+  });
+
+  // ── Classifier (decision model) endpoint ──
+  route({
+    method: 'POST', path: API.classify, template: `${API_PREFIX}/classify`,
+    role: 'chat', tag: 'Models',
+    summary: 'Run a decision (classifier) model on JSON state. Body: { model?: "provider/model-id", state: object, questions: Record<id, ClassifierQuestion>, images?: [{type:"image",data,mimeType}] }. Uses the caller\'s pi credentials; defaults to AUTERE_CLASSIFIER_MODEL (opencode-go/jev-1.14).',
+    handler: async (c) => {
+      let body: any;
+      try {
+        body = await readBody(c.req);
+      } catch (err: any) {
+        sendJSON(c.res, { success: false, error: err?.message || 'Invalid JSON body' }, err?.statusCode || 400);
+        return;
+      }
+      try {
+        const result = await classifyForUser(c.user, body);
+        if (result.stopReason !== 'stop') {
+          sendJSON(c.res, { success: false, error: result.errorMessage || `classification ${result.stopReason}`, data: result }, result.stopReason === 'aborted' ? 504 : 502);
+          return;
+        }
+        sendJSON(c.res, { success: true, data: result });
+      } catch (err: any) {
+        const status = err instanceof ClassifyInputError ? 400 : err?.statusCode || 500;
+        sendJSON(c.res, { success: false, error: err?.message || String(err) }, status);
+      }
     },
   });
 
