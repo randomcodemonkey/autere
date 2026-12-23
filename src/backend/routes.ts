@@ -109,7 +109,7 @@ async function readFileChangesJsonl(filePath: string): Promise<any[] | null> {
   return cached.entries;
 }
 import { getUser, getUserRole, hasRole, verifyCredentials, checkAuth, requireAuth, authenticateOidc, isOidcAuthenticated, generateToken, addAuthToken, removeAuthToken, removeUserTokens, saveAuthTokens, getAuthEnabled, getAuthTokenExpiry, getTokenFromRequest, setLastSession, getLastSession, isRegisteredUser, userMustChangePassword, listApiTokens, createApiToken, deleteApiToken, getImpersonation, createImpersonation, stopImpersonation, IMPERSONATION_MAX_MS } from './auth.js';
-import { getClientSession, setClientSession, registerClient, broadcastToUser, viewedSessions, hubUsers } from './client-hub.js';
+import { getClientSession, getClientBinding, setClientSession, registerClient, broadcastToUser, deliverToSession, viewedSessions, hubUsers, revokeSessionViewers, type ClientBinding } from './client-hub.js';
 import { listUsers, createUser, updateUser, deleteUser, changeOwnPassword, getUserMountDockerSocket, getUserTheme, setUserTheme } from './users.js';
 import { withDedupSections, withJanitorSections } from './extension-handlers.js';
 import { copilotStatsFor } from './extension-handlers.js';
@@ -121,8 +121,10 @@ import { isPiImagesInstalled } from './image-models.js';
 import { getPiEnvDir, ensurePiEnv, resolveSandboxImage, validateSandboxImage } from './pi-env.js';
 import { findPersona, listPersonas, savePersonas, validatePersona, setActivePersona, getActivePersona, getGlobalPrompt, setGlobalPrompt, type Persona } from './personas.js';
 import { buildStreamHistoryFromMessages, lastAssistantModel, readAllMessageEntriesAsync, readTailMessageEntries, readTailMessageEntriesAsync } from './stream-history.js';
-import { appendSessionInfo, findSessionFileBySessionId } from './sessions.js';
+import { appendSessionInfo, findSessionFileBySessionId, findSession } from './sessions.js';
 import { archiveOldSessions } from './session-retention.js';
+import { setSessionShare, getSessionShare, canAccessSession, sharedSessionsFor, forgetSessionShare, forgetUserShares } from './session-shares.js';
+import { appendRoomMessage, readRoomLog, recordUserAuthor, removeUserAuthor, forgetSessionRoom, annotateRawUserMessages, MAX_CHAT_MESSAGE_CHARS } from './session-room.js';
 import { emitAguiActivity, handleAguiRun } from './agui.js';
 import { classifyForUser, ClassifyInputError } from './classify.js';
 import { corsAllowOrigin, corsHeaders, corsMethods } from './cors.js';
@@ -438,6 +440,11 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
   // compact/restart/model-change and the explicit load click). Everything
   // else resolves to the running process or undefined — viewing a session
   // must not spawn pi.
+  const bindClient = (c: Ctx, owner: string, sessionId: string | null, sessionFile: string | null) => {
+    const binding: ClientBinding = { owner, sessionId, sessionFile: sessionFile || null };
+    setClientSession(c.user, c.clientId, binding);
+  };
+
   const resolveTarget = async (c: Ctx, explicitId?: unknown, spawn = false): Promise<UserSession | undefined> => {
     if (typeof explicitId === 'string' && explicitId) {
       const sess = pm.findSession(c.user, explicitId, c.viewed);
@@ -446,21 +453,147 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         if (running) return running;
         if (!spawn) return undefined;
         const t = await pm.getOrCreate(c.user, sess.sessionFile);
-        setClientSession(c.user, c.clientId, t.routedSessionFile());
+        bindClient(c, c.user, t.state.sessionState.sessionId ?? sess.id, t.routedSessionFile() ?? sess.sessionFile);
         return t;
       }
+      // Owner-only routes never fall through to the fresh-UUID spawn path for
+      // a session shared with the caller (it lives in another user's env and
+      // is not reachable here).
+      const isSharedId = sharedSessionsFor(c.user).some((rec) => {
+        if (rec.sessionId === explicitId) return true;
+        const base = rec.sessionFile ? basename(rec.sessionFile, '.jsonl') : '';
+        return !!base && (base === explicitId || base.toLowerCase().includes(explicitId.toLowerCase()));
+      });
+      if (isSharedId) return undefined;
       // Reloaded URL for a session pi has not written yet (valid UUID, no
       // jsonl): activate created the synthetic bootstrap, so operations on
       // this id must spawn a real process too — never 'No active session'.
       if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(explicitId)) {
         if (!spawn) return undefined;
         const t = await pm.getOrCreate(c.user, null);
-        setClientSession(c.user, c.clientId, t.routedSessionFile());
+        bindClient(c, c.user, t.state.sessionState.sessionId ?? explicitId, t.routedSessionFile());
         return t;
       }
     }
     return c.session;
   };
+
+  /** Sessions the caller may see: own sessions plus sessions explicitly shared
+   *  with them (ACL re-checked; shared entries hide owner-only paths). */
+  const listVisibleSessions = (user: string, viewed: Set<string | null>): SessionInfo[] => {
+    const own = pm.listSessions(user, viewed).map((s) => {
+      const share = getSessionShare(user, s.id, s.sessionFile);
+      return { ...s, owner: user, shared: (share?.participants.length ?? 0) > 0 };
+    });
+    const out: SessionInfo[] = [...own];
+    const seen = new Set(own.map((s) => `${user}/${s.id}`));
+    const ownerSessions = new Map<string, SessionInfo[]>();
+    for (const rec of sharedSessionsFor(user)) {
+      if (rec.owner === user) continue;
+      let sessions = ownerSessions.get(rec.owner);
+      if (!sessions) {
+        sessions = pm.listSessions(rec.owner, viewedSessions(rec.owner));
+        ownerSessions.set(rec.owner, sessions);
+      }
+      const found = (rec.sessionFile ? sessions.find((s) => s.sessionFile === rec.sessionFile) : undefined)
+        ?? findSession(rec.sessionId, sessions);
+      if (!found) continue;
+      if (!canAccessSession(user, rec.owner, found.id, found.sessionFile)) continue;
+      const key = `${rec.owner}/${found.id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...found, owner: rec.owner, shared: true, cwd: null, workdirs: undefined });
+    }
+    return out;
+  };
+
+  /** Push each user's own+shared session list to connected clients. */
+  const broadcastSessionsTo = (...users: string[]) => {
+    for (const u of new Set(users)) {
+      broadcastToUser(u, { type: 'sessions', data: listVisibleSessions(u, viewedSessions(u)) });
+    }
+  };
+
+  interface ViewAccess {
+    owner: string;
+    isOwner: boolean;
+    sess: SessionInfo;
+    target?: UserSession;
+  }
+
+  /**
+   * Resolve the session a shared-safe view/chat operation targets. Own
+   * sessions are resolved in the caller's env; anything else MUST be a
+   * session explicitly shared with the caller and is resolved in the OWNER's
+   * env. Owner-only routes keep using resolveTarget (caller-only), so a
+   * shared session is structurally unreachable there.
+   */
+  const resolveViewAccess = async (c: Ctx, explicitId?: unknown, spawn = false): Promise<ViewAccess | undefined> => {
+    const raw = typeof explicitId === 'string' ? explicitId.trim() : '';
+    const binding = getClientBinding(c.user, c.clientId);
+    const id = raw || binding?.sessionId || c.session?.state.sessionState.sessionId || '';
+    if (!id) return undefined;
+
+    const own = pm.findSession(c.user, id, c.viewed);
+    if (own) {
+      let target = pm.get(c.user, own.sessionFile);
+      if (!target && spawn) {
+        target = await pm.getOrCreate(c.user, own.sessionFile || null);
+      }
+      if (target) bindClient(c, c.user, target.state.sessionState.sessionId ?? own.id, target.routedSessionFile() ?? own.sessionFile);
+      return { owner: c.user, isOwner: true, sess: own, target };
+    }
+
+    // Shared sessions: only records listing this caller are candidates, and
+    // the session is resolved in that owner's env.
+    const ownerSessions = new Map<string, SessionInfo[]>();
+    for (const rec of sharedSessionsFor(c.user)) {
+      if (rec.owner === c.user) continue;
+      let sessions = ownerSessions.get(rec.owner);
+      if (!sessions) {
+        sessions = pm.listSessions(rec.owner, viewedSessions(rec.owner));
+        ownerSessions.set(rec.owner, sessions);
+      }
+      // Resolve ONLY the session this ACL record names; never fall through to
+      // another (possibly unshared) session of the same owner via alias search.
+      const found = (rec.sessionFile ? sessions.find((s) => s.sessionFile === rec.sessionFile) : undefined)
+        ?? findSession(rec.sessionId, [ ...sessions ].filter((s) => s.id === rec.sessionId || s.sessionFile === rec.sessionFile));
+      if (!found) continue;
+      const recBase = rec.sessionFile ? basename(rec.sessionFile, '.jsonl').toLowerCase() : '';
+      const foundBase = found.sessionFile ? basename(found.sessionFile, '.jsonl').toLowerCase() : '';
+      const lower = id.toLowerCase();
+      const matchesRequested = id === found.id || id === rec.sessionId
+        || (!!recBase && (recBase === lower || recBase.includes(lower)))
+        || (!!foundBase && (foundBase === lower || foundBase.includes(lower)));
+      if (!matchesRequested) continue;
+      if (!canAccessSession(c.user, rec.owner, found.id, found.sessionFile)) continue;
+      let target = pm.get(rec.owner, found.sessionFile);
+      if (!target && spawn && found.sessionFile) {
+        target = await pm.getOrCreate(rec.owner, found.sessionFile);
+      }
+      const sess: SessionInfo = { ...found, owner: rec.owner, shared: true, cwd: null, workdirs: undefined };
+      if (target) bindClient(c, rec.owner, target.state.sessionState.sessionId ?? found.id, target.routedSessionFile() ?? found.sessionFile);
+      return { owner: rec.owner, isOwner: false, sess, target };
+    }
+
+    // Own fresh session (valid UUID, file not written yet) on spawn paths —
+    // preserves the pre-sharing behavior for /session/messages.
+    if (spawn && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+      const target = await pm.getOrCreate(c.user, null);
+      const sid = target.state.sessionState.sessionId ?? id;
+      const file = target.routedSessionFile() ?? '';
+      bindClient(c, c.user, sid, file);
+      const sess: SessionInfo = {
+        id: sid, sessionFile: file, sessionName: target.state.sessionState.sessionName ?? null,
+        parentSession: null, createdAt: Date.now(), lastActivity: Date.now(), cwd: null, owner: c.user,
+      };
+      return { owner: c.user, isOwner: true, sess, target };
+    }
+    return undefined;
+  };
+
+  const resolveViewTarget = async (c: Ctx, explicitId?: unknown, spawn = false): Promise<UserSession | undefined> =>
+    (await resolveViewAccess(c, explicitId, spawn))?.target;
 
   /**
    * The session an AGENT tool acts as. autere's tools pass the calling session
@@ -510,10 +643,21 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
   // activation response: everything the UI needs to (re)render for ONE
   // session's process in one shape. sess may be undefined when no session
   // is bound/resolvable — a degenerate payload is returned (the UI treats
-  // it as invalid snapshot).
-  const buildBootstrapData = async (c: Ctx, sess?: UserSession, disk?: SessionInfo) => {
+  // it as invalid snapshot). Session-scoped reads use the OWNER's env/settings;
+  // per-caller extension stats stay caller-scoped and are omitted for guests.
+  const buildBootstrapData = async (c: Ctx, opts: { owner: string; isOwner: boolean; sess?: UserSession; disk?: SessionInfo }) => {
     const user = c.user;
+    const owner = opts.owner;
+    const isOwner = opts.isOwner;
+    const sess = opts.sess;
+    const disk = opts.disk;
     const st = sess?.state.sessionState ?? null;
+    const sessionId = st?.sessionId ?? disk?.id ?? null;
+    const sessionFile = st?.sessionFile ?? disk?.sessionFile ?? null;
+    const collabId = sessionFile ? basename(sessionFile, '.jsonl') : sessionId;
+    const share = sessionId ? getSessionShare(owner, sessionId, sessionFile) : null;
+    const shared = !isOwner || (share?.participants.length ?? 0) > 0;
+    const ownerForSettings = owner;
     let streamHistory: ReturnType<typeof readSessionHistory> = [];
     // No live process: build the payload from the session file on disk —
     // viewing an idle session must not spawn pi.
@@ -523,8 +667,8 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         if (existsSync(disk.sessionFile)) {
           // One pass for both the rendered history and the model the session
           // actually used (pi reports its CLI default on resume).
-          const limit = getHistoryLimit(user);
-          const raw = readTailMessageEntries(disk.sessionFile, Math.max(limit, 40));
+          const limit = getHistoryLimit(ownerForSettings);
+          const raw = annotateRawUserMessages(owner, collabId ?? disk.id, readTailMessageEntries(disk.sessionFile, Math.max(limit, 40)));
           // Disk entries need ids too so live history_upserts after the
           // spawn can match them client-side (module-level counter — the
           // UserSession's own seq keeps its buffer ids unique per process).
@@ -537,10 +681,11 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       } catch (err) {
         log.http.error('bootstrap: failed to read idle session from disk:', err);
       }
-      const persona = getActivePersona(user, disk.sessionFile);
+      const persona = getActivePersona(owner, disk.sessionFile);
       return {
         sessionState: {
           sessionId: disk.id, sessionFile: disk.sessionFile, sessionName: disk.sessionName ?? null,
+          owner, shared,
           model, thinkingLevel: 'off', isStreaming: false, compacting: false,
           messageCount: 0, requestCount: 0, pendingMessageCount: 0,
           connected: false, startTime: disk.createdAt,
@@ -553,10 +698,11 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         // Idle session: no process can be blocked on an extension dialog
         extensionUi: null,
         streamHistory,
+        roomLog: readRoomLog(owner, collabId ?? disk.id),
         historySessionId: disk.id,
-        availableSessions: pm.listSessions(user, c.viewed),
-        availableModels: markDefaultModel(getEnabledModelEntries(user), user),
-        extensions: await enrichExtensionsFor(user),
+        availableSessions: listVisibleSessions(user, c.viewed),
+        availableModels: markDefaultModel(getEnabledModelEntries(ownerForSettings), ownerForSettings),
+        extensions: isOwner ? await enrichExtensionsFor(user) : [],
       };
     }
     // Prefer the LIVE in-memory history buffer: mid-turn it holds the
@@ -567,14 +713,18 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       const liveBuf = sess.history();
       if (liveBuf.length > 0) streamHistory = liveBuf.slice(-sess.historyLimit);
       if (streamHistory.length === 0 && sess.state.sessionState?.sessionFile && existsSync(sess.state.sessionState.sessionFile)) {
-        try { streamHistory = sess.withStableIds(readSessionHistory(sess.state.sessionState.sessionFile, sess.historyLimit)); } catch (err) {
+        try {
+          streamHistory = sess.withStableIds(readSessionHistory(
+            sess.state.sessionState.sessionFile, sess.historyLimit, owner, collabId ?? undefined,
+          ));
+        } catch (err) {
           log.http.error('bootstrap: failed to read session history:', err);
         }
       }
     }
     const models = sess
       ? (sess.state.availableModels.length > 0
-        ? scopeModelsForSession(sess.state.availableModels, sess.state.sessionState?.model, user)
+        ? scopeModelsForSession(sess.state.availableModels, sess.state.sessionState?.model, ownerForSettings)
         : await (async () => {
             try {
               const fetched = await Promise.race([
@@ -585,26 +735,28 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
                 provider: m.provider, id: m.id, name: m.name || m.id, thinkingLevel: undefined,
               }));
             } catch { /* wedged provider — ship the fallback list */ }
-            return scopeModelsForSession(sess.state.availableModels, sess.state.sessionState?.model, user);
+            return scopeModelsForSession(sess.state.availableModels, sess.state.sessionState?.model, ownerForSettings);
           })())
-      : getEnabledModelEntries(user);
+      : getEnabledModelEntries(ownerForSettings);
     return {
-      sessionState: st ? { ...st } : null,
+      sessionState: st ? { ...st, owner, shared } : null,
       sessionStats: sess ? { ...sess.state.sessionStats } : null,
       activeTools: sess ? activeToolsSnapshot(sess) : [],
       recentTools: sess ? [...sess.state.recentTools] : [],
       // A dialog pi is blocked on — replayed on every bootstrap/switch so a
-      // request that arrived while viewing another session is not lost
-      extensionUi: sess ? [...sess.state.pendingUi.values()][0] ?? null : null,
+      // request that arrived while viewing another session is not lost.
+      // Owner-only: participants cannot answer extension dialogs.
+      extensionUi: sess && isOwner ? [...sess.state.pendingUi.values()][0] ?? null : null,
       streamHistory,
+      roomLog: collabId ? readRoomLog(owner, collabId) : [],
       historySessionId: st?.sessionId ?? null,
-      availableSessions: pm.listSessions(user, c.viewed),
+      availableSessions: listVisibleSessions(user, c.viewed),
       // The spawn-path model fetch is async and can race this bootstrap —
       // an empty catalog here ships the 'unknown' placeholder as the only
       // picker entry. One bounded await closes the race when nothing has
       // resolved yet.
-      availableModels: markDefaultModel(models, user),
-      extensions: await enrichExtensionsFor(user),
+      availableModels: markDefaultModel(models, ownerForSettings),
+      extensions: isOwner ? await enrichExtensionsFor(user) : [],
     };
   };
 
@@ -862,6 +1014,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       // and drop their on-disk state — a re-created account must not inherit
       // the old env, sessions, tasks or settings.
       removeUserTokens(name);
+      forgetUserShares(name);
       await pm.terminateByUser(name);
       deleteUserSettings(name);
       try { rmSync(getPiEnvDir(name), { recursive: true, force: true }); }
@@ -1048,11 +1201,13 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     method: 'GET', path: API.sessions.list, template: `${API_PREFIX}/sessions`,
     role: 'chat', tag: 'Sessions', summary: 'List the caller sessions',
     handler: async (c) => {
-      const all = pm.listSessions(c.user, c.viewed);
       // Tool call from a session: visibility follows messaging (see
-      // session-links.ts) — an unrelated session is not even listed.
+      // session-links.ts) — only the caller's own sessions are reachable and
+      // an unrelated session is not even listed. Dashboard lists include
+      // sessions explicitly shared with the caller.
       const actor = toolActor(c, c.url.searchParams.get('fromSession'));
-      if (!actor) { sendJSON(c.res, { success: true, data: all }); return; }
+      if (!actor) { sendJSON(c.res, { success: true, data: listVisibleSessions(c.user, c.viewed) }); return; }
+      const all = pm.listSessions(c.user, c.viewed);
       const visible = all
         .filter((s) => canTalk(c.user, actor, s.id))
         .map((s) => ({ ...s, relationship: relationship(c.user, actor, s.id) }));
@@ -1211,7 +1366,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       // agent-created session is a child of the requesting session and must
       // not steal the agent token's / tab's binding.
       if (!actorId) {
-        setClientSession(c.user, c.clientId, state.sessionFile);
+        bindClient(c, c.user, state.sessionId, state.sessionFile);
         setLastSession(c.user, c.token, state.sessionFile);
       }
       const viewedNow = viewedSessions(c.user);
@@ -1224,7 +1379,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
 
       // Broadcast the updated sessions list (the new entry is file-less
       // until the first message) to all of the user's clients.
-      broadcastToUser(c.user, { type: 'sessions', data: pm.listSessions(c.user, viewedNow) });
+      broadcastToUser(c.user, { type: 'sessions', data: listVisibleSessions(c.user, viewedNow) });
 
       log.http.info(`New session created -> /session/${state.sessionId}`);
       // Include the fresh session state so the requesting client can update
@@ -1326,7 +1481,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     role: 'chat', tag: 'Sessions', summary: 'Search sessions by name, id and file content (query: q)',
     handler: async (c) => {
       const q = (c.url.searchParams.get('q') || '').trim().toLowerCase();
-      const sessions = pm.listSessions(c.user, c.viewed);
+      const sessions = listVisibleSessions(c.user, c.viewed);
       if (q.length < 2) { sendJSON(c.res, { success: true, data: sessions }); return; }
       // Name/id matches never touch the disk; content hits are scored last.
       const scored = (await Promise.all(sessions.map(async (sess) => {
@@ -1343,15 +1498,18 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     method: 'GET', path: RE.sessionsHistory, template: `${API_PREFIX}/sessions/{id}/history`,
     role: 'chat', tag: 'Sessions', summary: 'Stream history for one session (query: limit ≤ 100, default 30)',
     handler: async (c, m) => {
-      const sess = pm.findSession(c.user, m![1], c.viewed);
-      if (!sess) { sendJSON(c.res, { success: false, error: 'Session not found' }, 404); return; }
+      const access = await resolveViewAccess(c, m![1], false);
+      if (!access) { sendJSON(c.res, { success: false, error: 'Session not found' }, 404); return; }
       const limit = parseInt(c.url.searchParams.get('limit') || '30');
-      const bound = await resolveTarget(c, c.url.searchParams.get('sessionId'));
-      const isActive = sess.id === bound?.state.sessionState.sessionId;
+      const sess = access.sess;
+      const target = access.target;
+      const isActive = !!target && target.state.sessionState.sessionId === sess.id;
       sendJSON(c.res, {
         success: true,
-        data: readSessionHistory(sess.sessionFile, Math.min(limit, 100)),
-        activeTools: isActive && bound ? activeToolsSnapshot(bound) : [],
+        data: sess.sessionFile
+          ? readSessionHistory(sess.sessionFile, Math.min(limit, 100), access.owner, basename(sess.sessionFile, '.jsonl'))
+          : [],
+        activeTools: isActive && target ? activeToolsSnapshot(target) : [],
       });
     },
   });
@@ -1387,30 +1545,40 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       const sessionId = m![1];
       const body = await readBody(c.req).catch(() => ({}) as any);
       log.http.forSession(c.session?.state.sessionState.sessionId ?? null).info(`activate request: ${sessionId}`);
-      const curState = c.session?.state.sessionState;
-      let sess = pm.findSession(c.user, sessionId, c.viewed);
-      if (!sess && sessionId === curState?.sessionId && curState?.sessionFile) {
-        // The client's current session may not be listable yet (its file
-        // hasn't been written to disk). Allow switching to it anyway.
-        sess = {
-          id: sessionId,
-          sessionFile: curState.sessionFile,
-          sessionName: curState.sessionName || null,
-          parentSession: null,
-          createdAt: Date.now(),
-          lastActivity: Date.now(),
-          cwd: null,
+      let access = await resolveViewAccess(c, sessionId, body.spawn === true);
+      if (!access && c.session && (c.session.state.sessionState.sessionId === sessionId || c.session.routedSessionFile()?.includes(sessionId))) {
+        const st = c.session.state.sessionState;
+        const sess: SessionInfo = {
+          id: st.sessionId || sessionId,
+          sessionFile: c.session.routedSessionFile() || st.sessionFile || '',
+          sessionName: st.sessionName || null,
+          parentSession: null, createdAt: Date.now(), lastActivity: Date.now(), cwd: null,
+          owner: c.user,
         };
+        access = { owner: c.user, isOwner: true, sess, target: c.session };
       }
-      // Any valid UUID is treated as a fresh (empty) session: ids point at
+      // Any valid UUID is treated as a fresh (empty) own session: ids point at
       // jsonl filenames that pi writes on the FIRST message, so a reloaded
       // URL for a never-used session must activate as new — not 404. Non-UUID
       // garbage (typos, 'haha-this-is-not-an-id') stays a 404.
-      if (!sess && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) {
-        sess = { id: sessionId, sessionFile: '', sessionName: null, parentSession: null, createdAt: Date.now(), lastActivity: Date.now(), cwd: null };
+      if (!access && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) {
+        const sess: SessionInfo = {
+          id: sessionId, sessionFile: '', sessionName: null, parentSession: null,
+          createdAt: Date.now(), lastActivity: Date.now(), cwd: null, owner: c.user,
+        };
+        access = { owner: c.user, isOwner: true, sess };
+        if (body.spawn === true) {
+          const target = await pm.getOrCreate(c.user, null);
+          access = {
+            owner: c.user, isOwner: true,
+            sess: { ...sess, id: target.state.sessionState.sessionId ?? sessionId, sessionFile: target.routedSessionFile() ?? '' },
+            target,
+          };
+        }
       }
-      if (!sess) { sendJSON(c.res, { success: false, error: 'Session not found' }, 404); return; }
-
+      if (!access) { sendJSON(c.res, { success: false, error: 'Session not found' }, 404); return; }
+      const sess = access.sess;
+      const target = access.target;
       // pi refuses to load a session whose stored working directory no
       // longer exists (MissingSessionCwdError). Reject BEFORE spawning —
       // otherwise the response reports the new session while pi never
@@ -1422,26 +1590,25 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         }, 400);
         return;
       }
-
       // Bind this client to the target session. Lazy: only spawn when the
       // caller asked (the status card's "load" click) — plain switching
       // gets a disk-built payload. Switching never touches the PREVIOUS
       // session's process — a session that was streaming keeps streaming
       // in its own process, viewable by any client at any time.
-      let target = pm.get(c.user, sess.sessionFile);
-      if (!target && body.spawn === true) target = await pm.getOrCreate(c.user, sess.sessionFile);
-      setClientSession(c.user, c.clientId, target?.routedSessionFile() ?? sess.sessionFile);
-      if (target) {
-        const boundFile = target.routedSessionFile();
-        if (boundFile) setLastSession(c.user, c.token, boundFile);
-      } else {
-        setLastSession(c.user, c.token, sess.sessionFile);
-      }
+      const bindFile = target?.routedSessionFile() ?? sess.sessionFile;
+      bindClient(c, access.owner, target?.state.sessionState.sessionId ?? sess.id, bindFile);
+      if (access.isOwner && bindFile) setLastSession(c.user, c.token, bindFile);
 
-      log.http.info(`activate done: ${sessionId}${target ? ' (live)' : ' (idle)'}`);
+      log.http.info(`activate done: ${sessionId}${target ? ' (live)' : ' (idle)'}${access.isOwner ? '' : ` (shared by ${access.owner})`}`);
       // Same payload shape as GET /bootstrap — the requesting client
       // applies it with the exact same code path.
-      sendJSON(c.res, { success: true, data: await buildBootstrapData(c, target, sess) });
+      sendJSON(c.res, {
+        success: true,
+        data: await buildBootstrapData(c, {
+          owner: access.owner, isOwner: access.isOwner,
+          sess: target, disk: target ? undefined : sess,
+        }),
+      });
     },
   });
 
@@ -1466,7 +1633,10 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       const exists = sess.sessionFile && existsSync(sess.sessionFile);
       if (exists) renameSync(sess.sessionFile, join(deletedDir, basename(sess.sessionFile)));
       forgetSession(c.user, sess.id);
-      broadcastToUser(c.user, { type: 'sessions', data: pm.listSessions(c.user, c.viewed) });
+      forgetSessionShare(c.user, sess.id, sess.sessionFile);
+      forgetSessionRoom(c.user, sess.sessionFile ? basename(sess.sessionFile, '.jsonl') : sess.id);
+      const revoked = revokeSessionViewers(c.user, sess.id, sess.sessionFile);
+      broadcastSessionsTo(c.user, ...revoked);
       sendJSON(c.res, { success: true });
     },
   });
@@ -1482,21 +1652,44 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       // running, otherwise from the session file on disk. Viewing never
       // spawns pi (lazy: spawn happens on messages/compact/restart/load
       // click). With no sessionId (landing on /): the auth session's last
-      // pi session is the login-time default view — also without spawning.
-      let diskInfo: SessionInfo | undefined;
-      const requestedInfo = requested ? pm.findSession(c.user, requested, c.viewed) : undefined;
-      if (requestedInfo) diskInfo = requestedInfo;
-      const fallbackFile = !requested && !c.session && pm.resumeLastSession && getAuthEnabled()
-        ? getLastSession(c.user, c.token) : null;
-      if (requestedInfo || fallbackFile) {
-        const file = requestedInfo?.sessionFile ?? fallbackFile!;
-        c.session = pm.get(c.user, file);
-        setClientSession(c.user, c.clientId, c.session?.routedSessionFile() ?? file);
-        if (!c.session && !requestedInfo) {
-          diskInfo = pm.listSessions(c.user, viewedSessions(c.user)).find(i => i.sessionFile === file);
+      // own pi session is the login-time default view — also without spawning.
+      if (requested) {
+        const access = await resolveViewAccess(c, requested, false);
+        if (access) {
+          const file = access.target?.routedSessionFile() ?? access.sess.sessionFile;
+          bindClient(c, access.owner, access.target?.state.sessionState.sessionId ?? access.sess.id, file);
+          sendJSON(c.res, {
+            success: true,
+            data: await buildBootstrapData(c, {
+              owner: access.owner, isOwner: access.isOwner,
+              sess: access.target, disk: access.target ? undefined : access.sess,
+            }),
+          });
+          return;
         }
       }
-      sendJSON(c.res, { success: true, data: await buildBootstrapData(c, c.session, !c.session ? diskInfo : undefined) });
+      let ownSession: UserSession | undefined = c.session;
+      let diskInfo: SessionInfo | undefined;
+      if (!requested) {
+        const fallbackFile = !c.session && pm.resumeLastSession && getAuthEnabled()
+          ? getLastSession(c.user, c.token) : null;
+        if (fallbackFile) {
+          ownSession = pm.get(c.user, fallbackFile);
+          if (!ownSession) {
+            diskInfo = pm.listSessions(c.user, viewedSessions(c.user)).find(i => i.sessionFile === fallbackFile);
+          }
+          const file = ownSession?.routedSessionFile() ?? fallbackFile;
+          bindClient(c, c.user, ownSession?.state.sessionState.sessionId ?? diskInfo?.id ?? null, file);
+        } else if (ownSession) {
+          bindClient(c, c.user, ownSession.state.sessionState.sessionId, ownSession.routedSessionFile());
+        }
+      }
+      sendJSON(c.res, {
+        success: true,
+        data: await buildBootstrapData(c, {
+          owner: c.user, isOwner: true, sess: ownSession, disk: !ownSession ? diskInfo : undefined,
+        }),
+      });
     },
   });
 
@@ -1504,7 +1697,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     method: 'GET', path: API.status, template: `${API_PREFIX}/status`,
     role: 'chat', tag: 'Backend', summary: 'Uptime info: autere process start and the viewed session pi process start (null when idle)',
     handler: async (c) => {
-      const t = await resolveTarget(c, c.url.searchParams.get('sessionId'));
+      const t = await resolveViewTarget(c, c.url.searchParams.get('sessionId'), false);
       sendJSON(c.res, {
         success: true,
         data: {
@@ -1538,8 +1731,9 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     role: 'chat', tag: 'Session', summary: 'Full-text search in one session history (query: sessionId, q, roles, limit <= 200)',
     handler: async (c) => {
       const id = String(c.url.searchParams.get('sessionId') ?? '').trim() || c.session?.state.sessionState.sessionId || '';
-      const sess = id ? pm.findSession(c.user, id, c.viewed) : undefined;
-      if (!sess) { sendJSON(c.res, { success: false, error: 'Session not found' }, 404); return; }
+      const access = id ? await resolveViewAccess(c, id, false) : undefined;
+      const sess = access?.sess;
+      if (!access || !sess) { sendJSON(c.res, { success: false, error: 'Session not found' }, 404); return; }
       const q = String(c.url.searchParams.get('q') ?? '');
       const roles = String(c.url.searchParams.get('roles') ?? '').split(',').map((r) => r.trim()).filter(Boolean);
       const limit = Math.min(Math.max(parseInt(c.url.searchParams.get('limit') || '', 10) || SEARCH_LIMIT, 1), SEARCH_LIMIT);
@@ -1556,7 +1750,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
           ({ entries, truncated } = await loadSearchHistory(sess.sessionFile));
         } else {
           // Fresh session: no file yet, search what the live process has.
-          entries = pm.get(c.user, sess.sessionFile)?.history() ?? [];
+          entries = access.target?.history() ?? [];
         }
       } catch (err) {
         log.http.warn(`Session search failed for ${sess.id}:`, err);
@@ -1611,7 +1805,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     method: 'GET', path: API.session.state, template: `${API_PREFIX}/session/state`,
     role: 'chat', tag: 'Session', summary: 'State of the viewed session (query: sessionId?)',
     handler: async (c) => {
-      const t = await resolveTarget(c, targetParam(c));
+      const t = await resolveViewTarget(c, targetParam(c));
       sendJSON(c.res, { success: true, data: t?.state.sessionState ?? null });
     },
   });
@@ -1620,7 +1814,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     method: 'GET', path: API.session.stats, template: `${API_PREFIX}/session/stats`,
     role: 'chat', tag: 'Session', summary: 'Usage stats of the viewed session (query: sessionId?)',
     handler: async (c) => {
-      const t = await resolveTarget(c, targetParam(c));
+      const t = await resolveViewTarget(c, targetParam(c));
       sendJSON(c.res, { success: true, data: t?.state.sessionStats ?? null });
     },
   });
@@ -1629,7 +1823,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     method: 'GET', path: API.session.tools, template: `${API_PREFIX}/session/tools`,
     role: 'chat', tag: 'Session', summary: 'Tool executions currently in flight in the viewed session (query: sessionId?)',
     handler: async (c) => {
-      const t = await resolveTarget(c, targetParam(c));
+      const t = await resolveViewTarget(c, targetParam(c));
       const tools = t ? Array.from(t.state.activeTools.entries()).map(([id, tool]) => ({ id, ...tool })) : [];
       sendJSON(c.res, { success: true, data: tools });
     },
@@ -1639,7 +1833,9 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     method: 'GET', path: API.session.models, template: `${API_PREFIX}/session/models`,
     role: 'chat', tag: 'Session', summary: 'Models available to the viewed session, scoped by settings and AUTERE_PROVIDER; enabled models when no live process (query: sessionId?)',
     handler: async (c) => {
-      const t = await resolveTarget(c, targetParam(c));
+      const access = await resolveViewAccess(c, targetParam(c), false);
+      const t = access?.target;
+      const settingsUser = access?.owner ?? c.user;
       let data: any[];
       if (t) {
         if (t.state.availableModels.length === 0) {
@@ -1653,12 +1849,12 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
           }
         }
         // Active session: pi's models, scoped — current session model always shown.
-        data = scopeModelsForSession(t.state.availableModels, t.state.sessionState.model, c.user);
+        data = scopeModelsForSession(t.state.availableModels, t.state.sessionState.model, settingsUser);
       } else {
         // Idle session (lazy spawn): no pi process to ask — enabled models only.
-        data = getEnabledModelEntries(c.user);
+        data = getEnabledModelEntries(settingsUser);
       }
-      sendJSON(c.res, { success: true, data: markDefaultModel(data, c.user) });
+      sendJSON(c.res, { success: true, data: markDefaultModel(data, settingsUser) });
     },
   });
 
@@ -1788,7 +1984,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         const file = t.routedSessionFile();
         await pm.terminate(c.user, file);
         const fresh = await pm.getOrCreate(c.user, file);
-        setClientSession(c.user, c.clientId, fresh.routedSessionFile());
+        bindClient(c, c.user, fresh.state.sessionState.sessionId ?? null, fresh.routedSessionFile());
         sendJSON(c.res, { success: true });
       } catch (err: any) {
         sendJSON(c.res, { success: false, error: `Failed to restart pi process: ${err.statusCode ? err.message : err}` }, err.statusCode || 500);
@@ -1819,7 +2015,7 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         const list = check.list ?? [];
         log.http.info(`set_workdirs ${JSON.stringify(list)} for ${c.user} session=${file}`);
         const fresh = await pm.setWorkdirs(c.user, file, list);
-        setClientSession(c.user, c.clientId, fresh.routedSessionFile());
+        bindClient(c, c.user, fresh.state.sessionState.sessionId ?? null, fresh.routedSessionFile());
         broadcastToUser(c.user, { type: 'sessions', data: pm.listSessions(c.user, c.viewed) });
         sendJSON(c.res, { success: true });
       } catch (err: any) {
@@ -1925,23 +2121,94 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
 
   route({
     method: 'DELETE', path: API.session.pending, template: `${API_PREFIX}/session/pending`,
-    role: 'chat', tag: 'Session', summary: 'Cancel a queued (steer/follow-up) message (body: sessionId?, text)',
+    role: 'chat', tag: 'Session', summary: 'Cancel a queued (steer/follow-up) message (body: sessionId?, id; legacy: text). Only the author or session owner may cancel.',
     handler: async (c) => {
       try {
         const body = await readBody(c.req);
-        const t = await resolveTarget(c, body.sessionId);
-        if (!t) { sendTargetMissing(c); return; }
-        const { text } = body;
-        if (!text || typeof text !== 'string') {
-          sendJSON(c.res, { success: false, error: 'text is required' }, 400);
+        const access = await resolveViewAccess(c, body.sessionId, false);
+        const t = access?.target;
+        if (!access || !t) { sendTargetMissing(c); return; }
+        const key = typeof body.id === 'string' && body.id.trim()
+          ? body.id.trim()
+          : (typeof body.text === 'string' ? body.text.trim() : '');
+        if (!key) { sendJSON(c.res, { success: false, error: 'id is required' }, 400); return; }
+        const entry = t.findPendingEntry(key);
+        if (!entry) { sendJSON(c.res, { success: false, error: 'No matching queued message' }, 404); return; }
+        if (!access.isOwner && entry.author !== c.user) {
+          sendJSON(c.res, { success: false, error: 'Only the author or the session owner can cancel this message' }, 403);
           return;
         }
-        const cancelled = await t.cancelPending(text.trim());
+        const cancelled = await t.cancelPending(entry.id);
         if (!cancelled) { sendJSON(c.res, { success: false, error: 'No matching queued message' }, 404); return; }
         sendJSON(c.res, { success: true });
       } catch (err: any) {
         sendJSON(c.res, { success: false, error: `Failed to cancel pending message: ${err.statusCode ? err.message : err}` }, err.statusCode || 400);
       }
+    },
+  });
+
+  // ── Human ("People") chat in a shared session — never sent to the agent ──
+  route({
+    method: 'POST', path: API.session.chat, template: `${API_PREFIX}/session/chat`,
+    role: 'chat', tag: 'Session', summary: 'Send a human-to-human chat message to everyone viewing this session (body: sessionId?, message). Stored in a side room log only; never reaches pi/the agent.',
+    status: 201,
+    handler: async (c) => {
+      const body = await readBody(c.req);
+      const access = await resolveViewAccess(c, body.sessionId, false);
+      if (!access) { sendTargetMissing(c); return; }
+      const text = typeof body.message === 'string' ? body.message.trim() : '';
+      if (!text) { sendJSON(c.res, { success: false, error: 'Message is required' }, 400); return; }
+      if (text.length > MAX_CHAT_MESSAGE_CHARS) {
+        sendJSON(c.res, { success: false, error: `Message too long (max ${MAX_CHAT_MESSAGE_CHARS} characters)` }, 400);
+        return;
+      }
+      const collabId = access.sess.sessionFile ? basename(access.sess.sessionFile, '.jsonl') : access.sess.id;
+      const msg = appendRoomMessage(access.owner, collabId, c.user, text);
+      if (!msg) { sendJSON(c.res, { success: false, error: 'Failed to store chat message' }, 500); return; }
+      const file = access.target?.routedSessionFile() ?? access.sess.sessionFile;
+      deliverToSession(access.owner, access.sess.id, file, {
+        type: 'chat_message', sessionId: access.sess.id, data: msg,
+      });
+      sendJSON(c.res, { success: true, data: msg }, 201);
+    },
+  });
+
+  // ── Session sharing ACL (owner-only; never validates usernames against
+  // the user registry and never returns a user list) ──
+  route({
+    method: 'GET', path: API.session.share, template: `${API_PREFIX}/session/share`,
+    role: 'chat', tag: 'Session', summary: 'Sharing participants of the viewed session (query: sessionId?; owner only). Returns only the stored usernames the owner shared with.',
+    handler: async (c) => {
+      const access = await resolveViewAccess(c, targetParam(c), false);
+      if (!access) { sendTargetMissing(c); return; }
+      if (!access.isOwner) { sendJSON(c.res, { success: false, error: 'Only the session owner can manage sharing' }, 403); return; }
+      const share = getSessionShare(access.owner, access.sess.id, access.sess.sessionFile);
+      sendJSON(c.res, { success: true, data: { owner: access.owner, participants: share?.participants ?? [] } });
+    },
+  });
+
+  route({
+    method: 'PUT', path: API.session.share, template: `${API_PREFIX}/session/share`,
+    role: 'chat', tag: 'Session', summary: 'Replace the sharing participants of the viewed session (body: sessionId?, users [{username}...]; owner only). Usernames are stored verbatim without existence checks.',
+    handler: async (c) => {
+      const body = await readBody(c.req);
+      const access = await resolveViewAccess(c, targetParam(c, body), false);
+      if (!access) { sendTargetMissing(c); return; }
+      if (!access.isOwner) { sendJSON(c.res, { success: false, error: 'Only the session owner can manage sharing' }, 403); return; }
+      const before = getSessionShare(access.owner, access.sess.id, access.sess.sessionFile)?.participants ?? [];
+      const result = setSessionShare(access.owner, access.sess.id, access.sess.sessionFile, body.users);
+      if (!result.ok) { sendJSON(c.res, { success: false, error: result.error }, 400); return; }
+      const after = result.record?.participants ?? [];
+      // Revoke bindings/notify users no longer on the list, then refresh the
+      // merged session lists of everyone whose visibility changed.
+      const revoked = revokeSessionViewers(access.owner, access.sess.id, access.sess.sessionFile);
+      broadcastSessionsTo(access.owner, ...before, ...after, ...revoked);
+      const file = access.target?.routedSessionFile() ?? access.sess.sessionFile;
+      deliverToSession(access.owner, access.sess.id, file, {
+        type: 'share', sessionId: access.sess.id,
+        data: { owner: access.owner, shared: after.length > 0 },
+      });
+      sendJSON(c.res, { success: true, data: { owner: access.owner, participants: after } });
     },
   });
 
@@ -2027,10 +2294,11 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
     role: 'chat', tag: 'Session', summary: 'Send a message (prompt, steer or follow-up) to the viewed session; a prompt to a mid-turn session is queued as a steer and the response reports queued:true. Optionally with base64 file attachments (body: sessionId?, message?, type? prompt|steer|followUp, images?[{mimeType,data,name?}]). Images are inlined to the LLM (max 8 MB); any other type is saved to the session env uploads dir and referenced by path (max 10 MB).',
     handler: async (c) => {
       const body = await readBody(c.req);
-      const t = await resolveTarget(c, body.sessionId, true);
-      if (!t) { sendTargetMissing(c); return; }
+      const access = await resolveViewAccess(c, body.sessionId, true);
+      const t = access?.target;
+      if (!access || !t) { sendTargetMissing(c); return; }
       const actor = toolActor(c, body.fromSession);
-      if (actor && denyCrossSession(c, actor, t.state.sessionState.sessionId, 'message')) return;
+      if (actor && denyCrossSession(c, actor, t.state.sessionState.sessionId ?? access.sess.id, 'message')) return;
       const sessionState = t.state.sessionState;
       const { message, type, images } = body;
       if ((!message || typeof message !== 'string' || !message.trim()) && !(Array.isArray(images) && images.length > 0)) {
@@ -2124,25 +2392,45 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
         }
       }
 
-      if (effType === 'steer') {
-        await t.rpc.steer(text, rpcImages);
-      } else if (effType === 'followUp') {
-        await t.rpc.followUp(text, rpcImages);
-      } else {
-        try {
-          await t.rpc.prompt(text, rpcImages);
-        } catch (err: any) {
-          if (!/already processing/i.test(String(err?.message))) throw err;
-          // The turn started between the isStreaming check and the prompt —
-          // queue it as a steer. If the turn ended in the meantime, deliver
-          // it as a normal prompt (a steer while idle would never run).
-          if (t.rpc.isStreaming) {
-            await t.rpc.steer(text, rpcImages);
-            queued = true;
-          } else {
+      const messageId = randomUUID();
+      const quoted = basePromptText(text);
+      const sid = t.collabSessionId() ?? access.sess.id;
+      recordUserAuthor(access.owner, sid, { id: messageId, author: c.user, text: quoted, ts: Date.now() });
+      const trackQueued = (qtype: 'steer' | 'followUp') => t.trackQueuedMessage({
+        id: messageId, text: quoted, author: c.user, type: qtype, images: rpcImages,
+      });
+      let tracked = false;
+      try {
+        if (effType === 'steer') {
+          trackQueued('steer');
+          tracked = true;
+          await t.rpc.steer(text, rpcImages);
+        } else if (effType === 'followUp') {
+          trackQueued('followUp');
+          tracked = true;
+          await t.rpc.followUp(text, rpcImages);
+        } else {
+          try {
             await t.rpc.prompt(text, rpcImages);
+          } catch (err: any) {
+            if (!/already processing/i.test(String(err?.message))) throw err;
+            // The turn started between the isStreaming check and the prompt —
+            // queue it as a steer. If the turn ended in the meantime, deliver
+            // it as a normal prompt (a steer while idle would never run).
+            if (t.rpc.isStreaming) {
+              trackQueued('steer');
+              tracked = true;
+              await t.rpc.steer(text, rpcImages);
+              queued = true;
+            } else {
+              await t.rpc.prompt(text, rpcImages);
+            }
           }
         }
+      } catch (err) {
+        removeUserAuthor(access.owner, sid, messageId);
+        if (tracked) t.untrackQueuedMessage(messageId);
+        throw err;
       }
       // Commit the user message into the stream history immediately —
       // retires the client's optimistic pending copy (pi never emits
@@ -2150,9 +2438,8 @@ export function createMonitorServer(PORT: number, pm: ProcessManager, scheduler?
       // Commit what the user typed: attachment notes are model instructions
       // (and pi-filetools appends its own copy on the prompt path), so a
       // decorated entry would never match pi's echo and chat showed twice.
-      if (queued && rpcImages?.length) t.trackQueuedImages(text, rpcImages);
-      t.addUserEntry(basePromptText(text), queued);
-      sendJSON(c.res, { success: true, data: { queued } });
+      t.addUserEntry(quoted, queued, { id: messageId, author: c.user });
+      sendJSON(c.res, { success: true, data: { queued, id: messageId, author: c.user } });
     },
   });
 
@@ -3213,7 +3500,14 @@ ${text.trim()}`).catch((err) => settle(err as Error));
         sendJSON(c.res, { success: false, error: 'Bad image name' }, 400);
         return;
       }
-      const file = join(getPiEnvDir(c.user), 'uploads', name);
+      let owner = c.user;
+      const scope = c.url.searchParams.get('sessionId');
+      if (scope) {
+        const access = await resolveViewAccess(c, scope, false);
+        if (!access) { sendJSON(c.res, { success: false, error: 'Not found' }, 404); return; }
+        owner = access.owner;
+      }
+      const file = join(getPiEnvDir(owner), 'uploads', name);
       if (!existsSync(file)) { sendJSON(c.res, { success: false, error: 'Not found' }, 404); return; }
       const ext = name.split('.').pop() || 'png';
       sendFile(c.res, file, { 'Content-Type': IMAGE_MIME[ext] || 'application/octet-stream', 'Cache-Control': 'private, max-age=31536000, immutable' });
@@ -3231,7 +3525,14 @@ ${text.trim()}`).catch((err) => settle(err as Error));
         sendJSON(c.res, { success: false, error: 'Bad image name' }, 400);
         return;
       }
-      const file = join(getPiEnvDir(c.user), 'images', name);
+      let owner = c.user;
+      const scope = c.url.searchParams.get('sessionId');
+      if (scope) {
+        const access = await resolveViewAccess(c, scope, false);
+        if (!access) { sendJSON(c.res, { success: false, error: 'Not found' }, 404); return; }
+        owner = access.owner;
+      }
+      const file = join(getPiEnvDir(owner), 'images', name);
       if (!existsSync(file)) { sendJSON(c.res, { success: false, error: 'Not found' }, 404); return; }
       const ext = name.split('.').pop() || 'png';
       sendFile(c.res, file, { 'Content-Type': IMAGE_MIME[ext] || 'application/octet-stream', 'Cache-Control': 'private, max-age=31536000, immutable' });
@@ -3249,7 +3550,14 @@ ${text.trim()}`).catch((err) => settle(err as Error));
         sendJSON(c.res, { success: false, error: 'Bad file name' }, 400);
         return;
       }
-      const file = join(getPiEnvDir(c.user), 'uploads', name);
+      let owner = c.user;
+      const scope = c.url.searchParams.get('sessionId');
+      if (scope) {
+        const access = await resolveViewAccess(c, scope, false);
+        if (!access) { sendJSON(c.res, { success: false, error: 'Not found' }, 404); return; }
+        owner = access.owner;
+      }
+      const file = join(getPiEnvDir(owner), 'uploads', name);
       if (!existsSync(file)) { sendJSON(c.res, { success: false, error: 'Not found' }, 404); return; }
       const origName = name.slice('file-'.length + 16 + 1);
       // Real mime by extension — <img src> won't render application/octet-stream
@@ -3449,7 +3757,11 @@ ${text.trim()}`).catch((err) => settle(err as Error));
       // views one pi session at a time; its API calls and SSE events route
       // to THAT session's process. Binding alone never spawns pi — an idle
       // session is a disk entry until something needs the process. ──
-      const boundFile = getClientSession(user, clientId);
+      const binding = getClientBinding(user, clientId);
+      // c.session is the caller's own running process only. Shared sessions
+      // are resolved explicitly by the shared-safe routes via resolveViewAccess
+      // so owner-only handlers can never inherit a shared process.
+      const boundFile = binding?.owner === user ? binding.sessionFile : null;
       const session = boundFile ? pm.get(user, boundFile) : undefined;
       const viewed = viewedSessions(user);
 
@@ -3502,7 +3814,7 @@ ${text.trim()}`).catch((err) => settle(err as Error));
     // message) while their process runs or a client views them, so a
     // subsequent activation doesn't 404 with "Session not found".
     for (const u of users) {
-      const list = pm.listSessions(u, viewedSessions(u));
+      const list = listVisibleSessions(u, viewedSessions(u));
       const sig = JSON.stringify(list);
       if (lastSent.sessions.get(u) === sig) continue;
       lastSent.sessions.set(u, sig);
@@ -3525,9 +3837,15 @@ ${text.trim()}`).catch((err) => settle(err as Error));
         for (const s of pm.allSessions()) if (s.user === username && s.sessionFile) skip.add(s.sessionFile);
         const archived = archiveOldSessions(username, days, skip);
         if (archived.length === 0) continue;
-        for (const id of archived) forgetSession(username, id);
+        const revokedUsers: string[] = [];
+        for (const id of archived) {
+          forgetSession(username, id);
+          forgetSessionShare(username, id);
+          forgetSessionRoom(username, id);
+          revokedUsers.push(...revokeSessionViewers(username, id));
+        }
         log.sessions.info(`retention: archived ${archived.length} session(s) older than ${days}d for ${username}`);
-        broadcastToUser(username, { type: 'sessions', data: pm.listSessions(username, viewedSessions(username)) });
+        broadcastSessionsTo(username, ...revokedUsers);
       } catch (err) {
         log.sessions.error(`retention sweep failed for ${username}:`, err);
       }

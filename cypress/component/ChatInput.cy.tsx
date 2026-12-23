@@ -57,6 +57,22 @@ describe('ChatInput slash commands', () => {
   });
 });
 
+describe('ChatInput shared session people chat', () => {
+  it('shows the People button only on shared sessions and posts there, not to the agent', () => {
+    cy.mount(<ChatInput onNewSession={() => {}} sessionId="s1" />);
+    cy.get('.chat-people-btn').should('not.exist');
+
+    cy.intercept('POST', '**/api/v1/session/chat', { success: true, data: { id: 'chat-1', author: 'alice', text: 'hi all', ts: 1 } }).as('people');
+    cy.intercept('POST', '**/api/v1/session/messages', { success: true }).as('agent');
+    cy.mount(<ChatInput onNewSession={() => {}} sessionId="s1" shared />);
+    cy.get('.chat-input').type('hi all');
+    cy.get('.chat-people-btn').click();
+    cy.wait('@people').its('request.body').should('deep.equal', { sessionId: 's1', message: 'hi all' });
+    cy.get('@agent.all').should('have.length', 0);
+    cy.get('.chat-input').should('have.value', '');
+  });
+});
+
 describe('ChatInput attachments', () => {
   // 1x1 red PNG
   const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';

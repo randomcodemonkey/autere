@@ -35,6 +35,7 @@ import { ToolArgStream, partialToolArgs, toolCallPreview, openToolArg } from './
 import { basePromptText, streamRoleForUserText } from '../shared/format.js';
 import { clipNotification, shouldNotifyAllDone, workedLongEnough } from '../shared/notifications.js';
 import { cleanProviderError } from './error-text.js';
+import { annotateRawUserMessages, authorForText, removeUserAuthor } from './session-room.js';
 
 /** Sandbox spawn options for a (user, cwd, workdirs) spawn — shared by
  *  interactive sessions AND scheduled-task runs so both inherit the same
@@ -62,7 +63,10 @@ export function sandboxSpawnOptions(user: string, piEnvDir: string, cwd: string 
 import { sendNotification } from './notifications.js';
 import { API } from '../shared/api-paths.js';
 
-type QueuedMessage = { text: string; images?: RpcImage[] };
+type QueuedMessage = { text: string; images?: RpcImage[]; id?: string; author?: string };
+
+export interface QueuedEntry { id: string; text: string; author?: string | null }
+interface PendingMeta { id: string; text: string; author: string | null; type: 'steer' | 'followUp'; images?: RpcImage[] }
 
 // ── Per-user state types ──
 
@@ -92,9 +96,10 @@ export interface UserSessionState {
   isThinking: boolean;
 }
 
-function createInitialState(): UserSessionState {
+function createInitialState(owner: string): UserSessionState {
   return {
     sessionState: {
+      owner,
       model: null,
       thinkingLevel: 'off',
       isStreaming: false,
@@ -300,7 +305,7 @@ export class UserSession {
       imageStreamFix: getImageStreamFix(user),
       ...sandbox,
     });
-    this.state = createInitialState();
+    this.state = createInitialState(user);
     this._idleTimeoutMs = idleTimeoutMs;
   }
 
@@ -355,8 +360,16 @@ export class UserSession {
    * user are untouched, and no cross-process forwarding exists).
    */
   broadcast(data: any) {
-    deliverToSession(this.user, this.routedSessionFile(), data);
+    deliverToSession(this.user, this.state.sessionState.sessionId, this.routedSessionFile(), data);
     this.emitLocal(data);
+  }
+
+  /** Collab-sidecar key: the session file basename (stable across pi id
+   *  drift), falling back to the current session id before a file exists. */
+  collabSessionId(): string | null {
+    const file = this.routedSessionFile();
+    if (file) return basename(file, '.jsonl');
+    return this.state.sessionState.sessionId || null;
   }
 
   /**
@@ -558,7 +571,7 @@ export class UserSession {
    * pending copy — pi does not emit message_end for user messages, so
    * without this the pending indicator would linger until turn end.
    */
-  addUserEntry(text: string, queued = false): boolean {
+  addUserEntry(text: string, queued = false, meta?: { id?: string; author?: string }): boolean {
     const buf = this.history();
     // pi's user-role message_end can beat the prompt RPC response back (respawn
     // latencies reorder them); its "pending copy missing" branch then re-appends
@@ -566,13 +579,78 @@ export class UserSession {
     const existing = [...buf].reverse().find((e: any) => e.role === 'user' && e.text === text);
     if (existing) {
       existing.pending = false;
+      if (meta?.author && !existing.author) existing.author = meta.author;
+      if (meta?.id && !existing.pendingId) existing.pendingId = meta.id;
       this.broadcastHistoryUpsert([existing]);
       return false; // already in the buffer — nothing appended
     }
-    const entry = this.tagEntry({ role: streamRoleForUserText(text), text, streaming: false, timestamp: Date.now(), ...(queued ? { pending: true } : {}) });
+    const entry = this.tagEntry({
+      role: streamRoleForUserText(text),
+      text,
+      streaming: false,
+      timestamp: Date.now(),
+      ...(meta?.author ? { author: meta.author } : {}),
+      ...(meta?.id ? { pendingId: meta.id } : {}),
+      ...(queued ? { pending: true } : {}),
+    });
     buf.push(entry);
     this.broadcastHistoryUpsert([entry]);
     return true;
+  }
+
+  /** Remember a queued (steer/follow-up) message's identity for queue updates,
+   *  the pending modal and salvage/cancel. Registered before the RPC so an
+   *  early queue_update already finds the author. */
+  trackQueuedMessage(meta: { id: string; text: string; author: string | null; type: 'steer' | 'followUp'; images?: RpcImage[] }): void {
+    this.queuedMeta.set(meta.id, {
+      id: meta.id,
+      text: basePromptText(meta.text),
+      author: meta.author,
+      type: meta.type,
+      ...(meta.images?.length ? { images: meta.images } : {}),
+    });
+  }
+
+  /** Drop queued metadata when the send RPC itself failed (never queued). */
+  untrackQueuedMessage(id: string): void {
+    this.queuedMeta.delete(id);
+  }
+
+  /** Find one queued message (by id, or legacy text fallback). */
+  findPendingEntry(idOrText: string): { id: string; text: string; author: string | null; type: 'steer' | 'followUp' } | undefined {
+    const direct = this.queuedMeta.get(idOrText);
+    if (direct) return { id: direct.id, text: direct.text, author: direct.author, type: direct.type };
+    const base = basePromptText(idOrText).trim();
+    const hit = [...this.queuedMeta.values()].find((m) => m.text === base);
+    return hit ? { id: hit.id, text: hit.text, author: hit.author, type: hit.type } : undefined;
+  }
+
+  /** Map pi's queue strings onto known queue metadata, inventing stable entries
+   *  for anything unknown (legacy/external). Drops consumed metadata for the
+   *  same queue type. */
+  private reconcileQueued(piStrings: unknown, type: 'steer' | 'followUp'): PendingMeta[] {
+    const bases = queuedTexts(piStrings);
+    const existing = [...this.queuedMeta.values()].filter((m) => m.type === type);
+    const used = new Set<string>();
+    const out: PendingMeta[] = [];
+    for (const base of bases) {
+      const found = existing.find((m) => !used.has(m.id) && m.text === base);
+      if (found) {
+        used.add(found.id);
+        out.push(found);
+      } else {
+        const id = `q-${++this.pendingMetaSeq}`;
+        const synthetic: PendingMeta = { id, text: base, author: null, type };
+        this.queuedMeta.set(id, synthetic);
+        out.push(synthetic);
+      }
+    }
+    for (const m of existing) if (!used.has(m.id)) this.queuedMeta.delete(m.id);
+    return out;
+  }
+
+  private publicQueue(entries: PendingMeta[]): QueuedEntry[] {
+    return entries.map((m) => ({ id: m.id, text: m.text, author: m.author }));
   }
 
   /**
@@ -581,23 +659,10 @@ export class UserSession {
    * — the chat entry would stay on PENDING after the answer has arrived.
    */
   private retireConsumedPending(steering: unknown, followUp: unknown): void {
-    // pi's clearQueue() emits an empty queue_update; that is our own cancel or
-    // abort, not consumption — retiring here would strip the PENDING marker off
-    // messages that are about to be re-queued.
-    if (this.expectEmptyQueueUpdate) {
-      this.expectEmptyQueueUpdate = false;
-      return;
-    }
     const queued = new Set([...queuedTexts(steering), ...queuedTexts(followUp)]);
     const retired = this.history().filter((e: any) => e.pending && !queued.has(e.text));
     for (const e of retired) e.pending = false;
-    for (const text of this.queuedImages.keys()) if (!queued.has(text)) this.queuedImages.delete(text);
     this.broadcastHistoryUpsert(retired);
-  }
-
-  /** Remember images attached to a queued steer/follow-up so salvage/cancel can resend them. */
-  trackQueuedImages(text: string, images?: RpcImage[]): void {
-    if (images?.length) this.queuedImages.set(text, images);
   }
 
   /** Ids of the queued (still pending) user copies in the history buffer */
@@ -660,11 +725,23 @@ export class UserSession {
   async clearQueueSalvage(): Promise<QueuedMessage[]> {
     this.expectEmptyQueueUpdate = true;
     const cleared = await this.rpc.clearQueue();
-    return [...cleared.steering, ...cleared.followUp].filter(Boolean).map((text) => {
-      const images = this.queuedImages.get(text);
-      this.queuedImages.delete(text);
-      return images?.length ? { text, images } : { text };
-    });
+    const take = (list: string[], type: 'steer' | 'followUp'): QueuedMessage[] => {
+      const metas = [...this.queuedMeta.values()].filter((m) => m.type === type);
+      const used = new Set<string>();
+      return list.filter(Boolean).map((raw) => {
+        const text = basePromptText(raw);
+        const meta = metas.find((m) => !used.has(m.id) && m.text === text);
+        if (meta) used.add(meta.id);
+        return {
+          text,
+          ...(meta?.images?.length ? { images: meta.images } : {}),
+          ...(meta ? { id: meta.id, author: meta.author ?? undefined } : {}),
+        };
+      });
+    };
+    const out = [...take(cleared.steering, 'steer'), ...take(cleared.followUp, 'followUp')];
+    this.queuedMeta.clear();
+    return out;
   }
 
   /**
@@ -680,11 +757,16 @@ export class UserSession {
       const text = basePromptText(m.text);
       if (!text || seen.has(text)) continue;
       seen.add(text);
-      kept.push({ text, ...(m.images?.length ? { images: m.images } : {}) });
+      kept.push({
+        text,
+        ...(m.images?.length ? { images: m.images } : {}),
+        ...(m.id ? { id: m.id } : {}),
+        ...(m.author ? { author: m.author } : {}),
+      });
     }
     if (kept.length === 0) return;
     this.dropHistoryEntries(this.pendingUserIds((e) => seen.has(e.text)));
-    for (const m of kept) this.addUserEntry(m.text);
+    for (const m of kept) this.addUserEntry(m.text, false, { id: m.id, author: m.author });
     this.outbox.push(...kept);
     this.deliverOutbox();
   }
@@ -715,36 +797,61 @@ export class UserSession {
   }
 
   /**
-   * Cancel one queued (steer/follow-up) user message by text. pi's RPC only
-   * offers all-or-nothing clear_queue — which returns the dropped texts — so
-   * we clear, prune the match, and re-queue the rest in order (with any
-   * images we sent for them).
+   * Cancel one queued (steer/follow-up) user message by id (or legacy text).
+   * pi's RPC only offers all-or-nothing clear_queue — which returns the
+   * dropped texts — so we clear, prune the match, and re-queue the rest in
+   * order (with any images/authors we sent for them).
    */
-  async cancelPending(text: string): Promise<boolean> {
-    const base = basePromptText(text);
+  async cancelPending(target: string): Promise<boolean> {
+    const rawTarget = String(target ?? '');
+    let meta = this.queuedMeta.get(rawTarget);
+    const base = meta ? meta.text : basePromptText(rawTarget).trim();
+    if (!meta) meta = [...this.queuedMeta.values()].find((m) => m.text === base);
     // Capture the pending copy first: the queue_update clearQueue() emits
     // retires every pending flag, so matching on it afterwards finds nothing.
-    const queuedEntryId = this.pendingUserIds((e) => basePromptText(e.text) === base);
+    const queuedEntryId = this.pendingUserIds((e) => meta
+      ? (e.pendingId === meta.id || basePromptText(e.text) === meta.text)
+      : basePromptText(e.text) === base);
     this.expectEmptyQueueUpdate = true;
     const cleared = await this.rpc.clearQueue();
-    let cancelled = false;
-    const prune = (arr: string[]) => {
-      const idx = arr.findIndex((t) => basePromptText(t) === basePromptText(text));
-      if (idx >= 0) {
-        const removed = arr.splice(idx, 1)[0];
-        this.queuedImages.delete(removed);
-        cancelled = true;
+    const entries: { raw: string; meta?: PendingMeta; type: 'steer' | 'followUp' }[] = [];
+    for (const [type, arr] of [['steer', cleared.steering], ['followUp', cleared.followUp]] as const) {
+      const metas = [...this.queuedMeta.values()].filter((m) => m.type === type);
+      const used = new Set<string>();
+      for (const raw of arr) {
+        const text = basePromptText(raw);
+        const found = (meta && meta.type === type && meta.text === text && metas.includes(meta) && !used.has(meta.id))
+          ? meta
+          : metas.find((m) => !used.has(m.id) && m.text === text);
+        if (found) used.add(found.id);
+        entries.push({ raw, meta: found, type });
       }
-    };
-    const savedImages = (t: string) => this.queuedImages.get(t);
-    prune(cleared.steering);
-    prune(cleared.followUp);
-    for (const t of cleared.steering) await this.rpc.steer(t, savedImages(t));
-    for (const t of cleared.followUp) await this.rpc.followUp(t, savedImages(t));
+    }
+    let cancelled = false;
+    let cancelledMeta: PendingMeta | undefined;
+    const keep: typeof entries = [];
+    for (const e of entries) {
+      const hit = meta
+        ? e.meta?.id === meta.id
+        : basePromptText(e.raw) === base;
+      if (!cancelled && hit) {
+        cancelled = true;
+        cancelledMeta = e.meta ?? meta;
+        if (e.meta) this.queuedMeta.delete(e.meta.id);
+        continue;
+      }
+      keep.push(e);
+    }
+    for (const e of keep) {
+      if (e.type === 'steer') await this.rpc.steer(e.raw, e.meta?.images);
+      else await this.rpc.followUp(e.raw, e.meta?.images);
+    }
     if (!cancelled) return false;
-    // Drop the pending copy from the history buffer: the message never reached
-    // the model, so it must not stay in chat looking sent.
+    // A cancelled message never reached the model: drop its pending copy and
+    // its persisted author record so later identical text cannot mis-match.
     this.dropHistoryEntries(queuedEntryId);
+    const sid = this.collabSessionId();
+    if (cancelledMeta?.id && sid) removeUserAuthor(this.user, sid, cancelledMeta.id);
     return true;
   }
 
@@ -1000,7 +1107,9 @@ export class UserSession {
         const messages = await this.rpc.getMessages();
         if (messages && messages.length > 0) {
           const buf = this.history();
-          buf.push(...this.withStableIds(buildStreamHistoryFromMessages(messages, getShowReadImages(this.user))));
+          const sid = this.collabSessionId() ?? '';
+          const annotated = annotateRawUserMessages(this.user, sid, messages);
+          buf.push(...this.withStableIds(buildStreamHistoryFromMessages(annotated, getShowReadImages(this.user))));
           if (buf.length > this.historyLimit) buf.splice(0, buf.length - this.historyLimit);
         }
       } catch (err) {
@@ -1013,7 +1122,9 @@ export class UserSession {
           const file = this.state.sessionState.sessionFile;
           if (file && existsSync(file)) {
             const raw = readMessageEntries(file, this.historyLimit);
-            if (raw.length > 0) this.setHistory(buildStreamHistoryFromMessages(raw, getShowReadImages(this.user)).slice(-this.historyLimit));
+            const sid = basename(file, '.jsonl') || this.collabSessionId() || '';
+            const annotated = annotateRawUserMessages(this.user, sid, raw);
+            if (raw.length > 0) this.setHistory(buildStreamHistoryFromMessages(annotated, getShowReadImages(this.user)).slice(-this.historyLimit));
             log.userSession.info(`fetchInitialState: history fallback from session file (${raw.length} entries)`);
           }
         } catch (err) {
@@ -1133,18 +1244,34 @@ export class UserSession {
           this.deliverOutbox();
           break;
         }
-        case 'queue_update':
+        case 'queue_update': {
           // pi reports its actual steering/follow-up queues — the
           // authoritative pending counts for the chat buttons.
           s.sessionState.steerPending = Array.isArray(event.steering) ? event.steering.length : 0;
           s.sessionState.followUpPending = Array.isArray(event.followUp) ? event.followUp.length : 0;
-          // Queue contents for the pending-messages modal (attachment notes are
-          // model instructions — show what the user typed).
-          s.sessionState.steerQueue = queuedTexts(event.steering);
-          s.sessionState.followUpQueue = queuedTexts(event.followUp);
-          this.retireConsumedPending(event.steering, event.followUp);
+          const steerTexts = queuedTexts(event.steering);
+          const followTexts = queuedTexts(event.followUp);
+          const ownEmptyEmission = this.expectEmptyQueueUpdate && steerTexts.length === 0 && followTexts.length === 0;
+          if (this.expectEmptyQueueUpdate && !ownEmptyEmission) this.expectEmptyQueueUpdate = false;
+          if (ownEmptyEmission) {
+            // Our own clearQueue() emission: keep pending flags/metadata for
+            // the messages about to be re-queued or parked.
+            this.expectEmptyQueueUpdate = false;
+            s.sessionState.steerQueue = [];
+            s.sessionState.followUpQueue = [];
+          } else {
+            // Queue contents for the pending-messages modal (attachment notes
+            // are model instructions — show what the user typed), carrying
+            // the author/id of each queued message for every viewer.
+            const steerMeta = this.reconcileQueued(event.steering, 'steer');
+            const followMeta = this.reconcileQueued(event.followUp, 'followUp');
+            s.sessionState.steerQueue = this.publicQueue(steerMeta);
+            s.sessionState.followUpQueue = this.publicQueue(followMeta);
+            this.retireConsumedPending(event.steering, event.followUp);
+          }
           this.broadcast({ type: 'status', data: { ...s.sessionState } });
           break;
+        }
         case 'message_update':
           this.handleMessageUpdate(event);
           break;
@@ -1344,8 +1471,10 @@ export class UserSession {
       try {
         if (s.sessionState.sessionFile && existsSync(s.sessionState.sessionFile)) {
           const rawMessages = readMessageEntries(s.sessionState.sessionFile, this.historyLimit);
+          const sid = basename(s.sessionState.sessionFile, '.jsonl') || s.sessionState.sessionId || '';
+          const annotated = annotateRawUserMessages(this.user, sid, rawMessages);
           if (rawMessages.length > 0) {
-            this.setHistory(buildStreamHistoryFromMessages(rawMessages).slice(-this.historyLimit));
+            this.setHistory(buildStreamHistoryFromMessages(annotated).slice(-this.historyLimit));
           }
           // The model the session ACTUALLY used — pi's getState().model can
           // report its CLI default instead of the resumed session's model,
@@ -1613,15 +1742,21 @@ export class UserSession {
         // the committed entry has the text the user actually typed.
         const userRole = streamRoleForUserText(text);
         const wanted = text === basePromptText(text) ? [text] : [text, basePromptText(text)];
-        for (const t of wanted) this.queuedImages.delete(t);
         const match = (e: any) => e.role === userRole && wanted.includes(e.text);
         let entry = [...buf].reverse().find((e: any) => match(e) && e.pending)
           ?? [...buf].reverse().find(match);
+        if (entry?.pendingId) this.queuedMeta.delete(entry.pendingId);
+        else {
+          const hit = [...this.queuedMeta.values()].find((m) => wanted.includes(m.text));
+          if (hit) this.queuedMeta.delete(hit.id);
+        }
         if (!entry) {
           // Not in the buffer at all (pending copy lost in a rebuild): append
           // it — dropping the message would lose it from chat entirely until
-          // some full re-read.
-          entry = this.tagEntry({ role: userRole, text, streaming: false, timestamp: Date.now() });
+          // some full re-read. Recover the author from the sidecar when present.
+          const sid = this.collabSessionId();
+          const author = sid ? authorForText(this.user, sid, basePromptText(text)) : undefined;
+          entry = this.tagEntry({ role: userRole, text, streaming: false, timestamp: Date.now(), ...(author ? { author } : {}) });
           buf.push(entry);
           this.broadcastHistoryUpsert([entry]);
           log.userSession.forSession(s.sessionState.sessionId).info('user message_end: pending copy missing from buffer — re-appended');
@@ -2078,8 +2213,11 @@ export class UserSession {
 
   /** Model change requested mid-turn — applied at agent_settled. */
   private pendingModel: { provider: string; modelId: string } | null = null;
-  /** Our own clearQueue() emits an empty queue_update — see retireConsumedPending */
+  /** Our own clearQueue() emits an empty queue_update — see queue_update handler */
   private expectEmptyQueueUpdate = false;
+  /** Queued steer/follow-up metadata by client message id (author/images/type) */
+  private queuedMeta = new Map<string, PendingMeta>();
+  private pendingMetaSeq = 0;
 
   /**
    * Texts salvaged from an abort, waiting for pi to accept them. An abort can
@@ -2090,7 +2228,6 @@ export class UserSession {
    */
   private outbox: QueuedMessage[] = [];
   private outboxBusy = false;
-  private queuedImages = new Map<string, RpcImage[]>();
   private readonly onModelChanged?: UserSessionOptions['onModelChanged'];
 
   /**

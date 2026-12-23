@@ -113,6 +113,37 @@ onEvent({ type: 'queue_update', steering: ['still queued\n\n[Attached file saved
 assert.notEqual(s.history().find((e: any) => e.text === 'queued question').pending, true);
 assert.equal(s.history().find((e: any) => e.text === 'still queued').pending, true);
 
+// Queue metadata: authors and stable ids travel on pending queue entries and
+// survive cancel-and-requeue of the other messages.
+{
+  s.setHistory([]);
+  s.state.sessionState.steerQueue = [];
+  s.trackQueuedMessage({ id: 'msg-a', text: 'from alice', author: 'alice', type: 'steer' });
+  s.trackQueuedMessage({ id: 'msg-b', text: 'from bob', author: 'bob', type: 'steer' });
+  s.addUserEntry('from alice', true, { id: 'msg-a', author: 'alice' });
+  s.addUserEntry('from bob', true, { id: 'msg-b', author: 'bob' });
+  onEvent({ type: 'queue_update', steering: ['from alice', 'from bob'], followUp: [] });
+  assert.deepEqual(s.state.sessionState.steerQueue, [
+    { id: 'msg-a', text: 'from alice', author: 'alice' },
+    { id: 'msg-b', text: 'from bob', author: 'bob' },
+  ]);
+  assert.deepEqual(s.findPendingEntry('msg-b'), { id: 'msg-b', text: 'from bob', author: 'bob', type: 'steer' });
+  const pendingAlice = s.history().find((e: any) => e.text === 'from alice');
+  assert.equal(pendingAlice.author, 'alice');
+  assert.equal(pendingAlice.pendingId, 'msg-a');
+  const requeued: any[] = [];
+  s.rpc.steer = async (t: string) => { requeued.push(t); };
+  s.rpc.clearQueue = async () => {
+    onEvent({ type: 'queue_update', steering: [], followUp: [] });
+    return { steering: ['from alice', 'from bob'], followUp: [] };
+  };
+  assert.equal(await s.cancelPending('msg-a'), true);
+  assert.deepEqual(requeued, ['from bob'], 'remaining queued message re-sent');
+  assert.equal(s.findPendingEntry('msg-a'), undefined);
+  assert.deepEqual(s.findPendingEntry('msg-b')?.author, 'bob', 'other message keeps its author');
+  s.setHistory([]);
+}
+
 // Cancelling a queued message: pi's clearQueue() emits an empty queue_update
 // before its RPC response, which must not retire the other badges; the
 // cancelled copy must leave the chat instead of looking sent.

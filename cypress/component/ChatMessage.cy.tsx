@@ -51,6 +51,38 @@ describe('ChatMessage — markdown rendering', () => {
     mountMsg('user', 'What does [autere task] in the docs mean?');
     cy.get('.stream-role-user > span').should('contain', 'user');
   });
+
+  it('labels user messages with the author username when present', () => {
+    cy.mount(
+      <ChatMessage
+        msg={{ ...base, author: 'alice' } as any}
+        role="user"
+        displayText="hello"
+        isAssistant={false}
+        isToolResult={false}
+        isLong={false}
+        truncLen={5000}
+      />,
+    );
+    cy.get('.stream-role-user > span').should('contain', 'alice').and('not.contain', 'user');
+  });
+
+  it('renders people chat with the author and a not-for-agent marker', () => {
+    cy.mount(
+      <ChatMessage
+        msg={{ ...base, author: 'bob' } as any}
+        role="chat"
+        displayText="**hi** people"
+        isAssistant={false}
+        isToolResult={false}
+        isLong={false}
+        truncLen={5000}
+      />,
+    );
+    cy.get('.stream-role-chat').should('contain', 'bob');
+    cy.get('.stream-chat-badge').should('contain', 'people');
+    cy.get('.md-rendered strong').should('contain', 'hi');
+  });
 });
 
 describe('ChatMessage — ANSI tool output', () => {

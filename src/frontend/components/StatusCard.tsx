@@ -27,6 +27,8 @@ interface StatusCardProps {
   /** Persona bound to the active session */
   /** False = the viewed session has no live pi process (idle, disk-only) */
   sessionActive?: boolean;
+  /** False for shared-session participants (owner-only actions hidden) */
+  isOwner?: boolean;
   /** Spawns the session's pi process (the "Load" click on an idle session) */
   onActivateSession?: () => void;
   /** Compact-context action, shown in the Usage card */
@@ -99,6 +101,7 @@ export const StatusCard: React.FC<StatusCardProps> = ({
   modelProvider,
   onModelsFetched,
   sessionActive = true,
+  isOwner = true,
   onActivateSession,
   onCompact,
   compacting,
@@ -145,7 +148,7 @@ export const StatusCard: React.FC<StatusCardProps> = ({
       {!sessionActive && (
         <div className="card status-card-inactive">
           <span>Inactive session — the pi process is not running.</span>
-          <button className="btn btn-primary" onClick={onActivateSession}>Load status</button>
+          {isOwner && <button className="btn btn-primary" onClick={onActivateSession}>Load status</button>}
         </div>
       )}
       {sessionActive && (
@@ -159,11 +162,11 @@ export const StatusCard: React.FC<StatusCardProps> = ({
         stats={stats}
         modelProvider={modelProvider}
         extensions={extensions}
-        onCompact={onCompact}
+        onCompact={isOwner ? onCompact : undefined}
         compactDisabled={compacting || statusType !== 'connected'}
         compacting={compacting}
-        onAbort={onAbort}
-        onAbortCompaction={onAbortCompaction}
+        onAbort={isOwner ? onAbort : undefined}
+        onAbortCompaction={isOwner ? onAbortCompaction : undefined}
         isStreaming={isStreaming}
       />
       )}
@@ -201,7 +204,9 @@ export const StatusCard: React.FC<StatusCardProps> = ({
         <div className="status-card-system-actions">
           <button className="btn" onClick={() => window.location.reload()}><i className="fa-solid fa-rotate-left" aria-hidden="true" /> Reload UI</button>
           <button className="btn" onClick={onLogout}><i className="fa-solid fa-arrow-right-from-bracket" aria-hidden="true" /> Logout</button>
-          <button className="btn btn-danger" onClick={onRestart} disabled={restarting}><i className="fa-solid fa-arrows-rotate" aria-hidden="true" /> {restarting ? 'Restarting…' : 'Restart PI'}</button>
+          {isOwner && (
+            <button className="btn btn-danger" onClick={onRestart} disabled={restarting}><i className="fa-solid fa-arrows-rotate" aria-hidden="true" /> {restarting ? 'Restarting…' : 'Restart PI'}</button>
+          )}
           {isAdmin && (
             <button className="btn btn-danger" onClick={onRestartBackend} disabled={restartingBackend}><i className="fa-solid fa-arrows-rotate" aria-hidden="true" /> {restartingBackend ? 'Restarting…' : 'Restart Autere'}</button>
           )}

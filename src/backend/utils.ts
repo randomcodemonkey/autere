@@ -7,6 +7,7 @@ import { getUserSetting, getAllowedProviders, getPiDefaultModel } from './user-s
 import { log } from './logger.js';
 import { filterModelsByPatterns } from '../shared/format.js';
 import { buildStreamHistoryFromMessages, readTailMessageEntries } from './stream-history.js';
+import { annotateRawUserMessages } from './session-room.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -245,14 +246,16 @@ export function readSessionUsage(
   return stats;
 }
 
-export function readSessionHistory(sessionFile: string, limit: number = 30): StreamEntry[] {
+export function readSessionHistory(sessionFile: string, limit: number = 30, owner?: string, sessionId?: string): StreamEntry[] {
   try {
     if (!existsSync(sessionFile)) return [];
     // Rendering is shared with the live streaming path (stream-history.ts) so
     // file-loaded history always matches what live events produce — including
     // edit/write/rm tool rendering that this function used to reimplement.
     // Only the tail of the file is read: history views never render more.
-    return buildStreamHistoryFromMessages(readTailMessageEntries(sessionFile, limit)).slice(-limit) as StreamEntry[];
+    const raw = readTailMessageEntries(sessionFile, limit);
+    const annotated = owner && sessionId ? annotateRawUserMessages(owner, sessionId, raw) : raw;
+    return buildStreamHistoryFromMessages(annotated).slice(-limit) as StreamEntry[];
   } catch (err) {
     log.utils.error('Failed to read session history:', err);
     return [];

@@ -415,7 +415,8 @@ function buildOneEntry(
         // marker — project them to their own stream role so chat styles them
         // with a distinct "task" sender.
         const streamRole = role === 'user' ? streamRoleForUserText(text) : role;
-        return [{ role: streamRole, text, streaming: false, timestamp, ...(images.length > 0 ? { images } : {}) }];
+        const author = role === 'user' && typeof msg.__autereAuthor === 'string' ? { author: msg.__autereAuthor } : {};
+        return [{ role: streamRole, text, streaming: false, timestamp, ...author, ...(images.length > 0 ? { images } : {}) }];
       }
       return [];
 }

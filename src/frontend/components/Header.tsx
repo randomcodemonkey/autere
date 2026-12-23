@@ -54,6 +54,9 @@ interface HeaderProps {
   onPersonaChange?: (persona: { id: string; name: string } | null) => void;
   /** Active admin impersonation — shows the warning pill + stop modal */
   impersonating?: { admin: string; target: string } | null;
+  /** False for shared-session participants (owner-only menu/actions hidden) */
+  isOwner?: boolean;
+  username?: string | null;
 }
 
 const shortName = (name: string) => (name.length > 64 ? name.slice(0, 62) + '…' : name);
@@ -78,6 +81,8 @@ export const Header: React.FC<HeaderProps> = ({
   persona,
   onPersonaChange,
   impersonating,
+  isOwner = true,
+  username = null,
 }) => {
   const [showImpersonation, setShowImpersonation] = useState(false);
   const [stoppingImpersonation, setStoppingImpersonation] = useState(false);
@@ -192,7 +197,8 @@ export const Header: React.FC<HeaderProps> = ({
   // Users management is admin-only
   // Status opens from the status badge and Sessions from the context bar, so
   // neither needs a slot in this menu. Alphabetical by label.
-  const viewIds: ViewId[] = ['chat', 'edits', 'issues', 'settings', 'tasks', 'tools', 'user'];
+  const viewIds: ViewId[] = ['chat', 'issues', 'settings', 'tasks', 'tools', 'user'];
+  if (isOwner) viewIds.push('edits');
   if (userRole === 'admin') viewIds.push('users');
   viewIds.sort((a, b) => VIEW_LABELS[a].localeCompare(VIEW_LABELS[b]));
 
@@ -289,7 +295,7 @@ export const Header: React.FC<HeaderProps> = ({
               <p className="chrome-context-desc">{VIEW_LABELS[activeView]}</p>
             </div>
             <div className="chrome-context-actions">
-              <PersonaMenu persona={persona} onChange={onPersonaChange} />
+              {isOwner && <PersonaMenu persona={persona} onChange={onPersonaChange} />}
               <button
                 type="button"
                 className="btn btn-sm"
@@ -326,7 +332,7 @@ export const Header: React.FC<HeaderProps> = ({
                     <span className="chrome-tab-text">{label}</span>
                   </button>
                   {renderPinToggle(s)}
-                  {!selected && !s.streaming && !s.compacting && (
+                  {!selected && !s.streaming && !s.compacting && (isOwner || !(s.shared && s.owner && s.owner !== username)) && (
                     <button
                       type="button"
                       className="session-tab-close"

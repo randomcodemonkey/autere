@@ -1,6 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState, useCallback, useMemo } from 'react';
 import { API } from '../api-paths';
-import type { StreamMessage, AvailableModel } from '../types';
+import type { StreamMessage, AvailableModel, PendingQueueEntry } from '../types';
 import { ChatMessage } from './ChatMessage';
 import { ChatInput } from './ChatInput';
 import { ChatSearchModal } from './ChatSearchModal';
@@ -25,20 +25,27 @@ interface StreamCardProps {
   onCommandError?: (message: string) => void;
   steerPending?: number;
   followUpPending?: number;
-  steerQueue?: string[];
-  followUpQueue?: string[];
-  onModifyPending?: (text: string, newText: string, type: 'steer' | 'followUp') => Promise<boolean>;
+  steerQueue?: PendingQueueEntry[];
+  followUpQueue?: PendingQueueEntry[];
+  onModifyPending?: (id: string, newText: string, type: 'steer' | 'followUp') => Promise<boolean>;
   model?: { provider: string; id: string; name: string } | null;
   models?: AvailableModel[];
   onModelsFetched?: (models: AvailableModel[]) => void;
   /** Called after a successful send (for optimistic user-message display) */
-  onSent?: (text: string, type: 'prompt' | 'steer' | 'followUp', sessionId?: string | null) => void;
-  /** Cancel a queued (steer/follow-up) message */
-  onCancelPending?: (text: string) => Promise<boolean>;
+  onSent?: (text: string, type: 'prompt' | 'steer' | 'followUp', sessionId?: string | null, id?: string) => void;
+  /** Cancel a queued (steer/follow-up) message by id */
+  onCancelPending?: (id: string, text?: string) => Promise<boolean>;
   /** Active session id — passed to ChatInput for draft persistence */
   sessionId?: string | null;
   /** pi session title (pi's /name); shown next to the card title when set */
   sessionName?: string | null;
+  /** False for shared-session participants (owner-only controls hidden) */
+  isOwner?: boolean;
+  /** True when the session is shared (people chat button visible) */
+  shared?: boolean;
+  currentUser?: string | null;
+  /** Scope asset URLs to this session's owner when viewing a share */
+  assetSessionId?: string | null;
 }
 
 /** Truncation limits per role (characters), for non-edit messages */
@@ -55,7 +62,7 @@ const TRUNC_LEN: Record<string, number> = {
 /** Collapse edit diffs longer than this many diff rows */
 const EDIT_COLLAPSE_ROWS = 12;
 
-export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, compacting, onNewSession, onGoToView, onSetModel, onSetPersona, modelNames, onCompact, onAbort, onCommandError, steerPending, followUpPending, steerQueue, followUpQueue, model, models, onModelsFetched, onSent, onCancelPending, onModifyPending, sessionId, sessionName }) => {
+export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, compacting, onNewSession, onGoToView, onSetModel, onSetPersona, modelNames, onCompact, onAbort, onCommandError, steerPending, followUpPending, steerQueue, followUpQueue, model, models, onModelsFetched, onSent, onCancelPending, onModifyPending, sessionId, sessionName, isOwner = true, shared = false, currentUser, assetSessionId }) => {
   const boxRef = useRef<HTMLDivElement>(null);
   const sessionLabel = (sessionName ?? '').trim();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -126,11 +133,12 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
   const loadModels = useCallback(() => {
     const onlyUnknown = modelsList.length === 1 && modelsList[0].id === 'unknown';
     if (modelsList.length === 0 || onlyUnknown) {
-      apiJSON<any[]>(API.session.models)
+      const q = sessionId ? `?sessionId=${encodeURIComponent(sessionId)}` : '';
+      apiJSON<any[]>(`${API.session.models}${q}`)
         .then((list) => { if (list?.length > 0) onModelsFetched?.(list); })
         .catch(() => {});
     }
-  }, [modelsList, onModelsFetched]);
+  }, [modelsList, onModelsFetched, sessionId]);
   // Once on mount, so the list is populated before the field is first opened.
   useEffect(() => { loadModels(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -341,7 +349,9 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
       <ChatSearchModal open={searchOpen} onClose={() => setSearchOpen(false)} sessionId={sessionId} />
       <div className="chat-model-row">
         <span className="chat-model-label">model</span>
-        {modelsList.length === 0 ? (
+        {!isOwner ? (
+          <span className="chat-model-name" title="Only the session owner can change the model">{modelLabel}</span>
+        ) : modelsList.length === 0 ? (
           // Nothing to pick from: show the model as plain text, not a picker
           // that opens an empty menu.
           <button
@@ -422,6 +432,8 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
                 truncLen={truncLen === Number.MAX_SAFE_INTEGER ? displayText.length : truncLen}
                 lineCount={lineCount}
                 onCancelPending={onCancelPending}
+                canCancelPending={isOwner || (!!msg.author && msg.author === currentUser)}
+                assetSessionId={assetSessionId}
               />
             );
           })}
@@ -432,7 +444,7 @@ export const StreamCard: React.FC<StreamCardProps> = ({ messages, isStreaming, c
           </button>
         )}
       </div>
-      <ChatInput onNewSession={onNewSession} onGoToView={onGoToView} onSetModel={onSetModel} onSetPersona={onSetPersona} modelNames={modelNames} onCompact={onCompact} onAbort={onAbort} onError={onCommandError} disabled={compacting} isStreaming={isStreaming} isActive={isStreaming || compacting} steerPending={steerPending} followUpPending={followUpPending} steerQueue={steerQueue} followUpQueue={followUpQueue} onCancelPending={onCancelPending} onModifyPending={onModifyPending} onSent={onSent} sessionId={sessionId} />
+      <ChatInput onNewSession={onNewSession} onGoToView={onGoToView} onSetModel={onSetModel} onSetPersona={onSetPersona} modelNames={modelNames} onCompact={onCompact} onAbort={onAbort} onError={onCommandError} disabled={compacting} isStreaming={isStreaming} isActive={isStreaming || compacting} steerPending={steerPending} followUpPending={followUpPending} steerQueue={steerQueue} followUpQueue={followUpQueue} onCancelPending={onCancelPending} onModifyPending={onModifyPending} onSent={onSent} sessionId={sessionId} shared={shared} isOwner={isOwner} currentUser={currentUser} />
     </div>
   );
 };

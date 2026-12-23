@@ -95,6 +95,10 @@ interface SessionViewProps {
   newSessionDraft?: { name: string; prompt: string } | null;
   /** Scoped model catalog (AUTERE_PROVIDER-filtered) for the provider/model pickers */
   models?: AvailableModel[];
+  /** Current logged-in username (marks sessions shared by someone else) */
+  username?: string | null;
+  /** False when viewing a session shared by another user (owner-only controls hidden) */
+  isOwner?: boolean;
 }
 
 type SearchedSession = SessionSearchResult;
@@ -131,6 +135,8 @@ export const SessionView: React.FC<SessionViewProps> = ({
   initialView, onConsumedInitial,
   newSessionDraft = null,
   models = [],
+  username = null,
+  isOwner = true,
 }) => {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<SearchedSession[]>([]);
@@ -467,31 +473,35 @@ export const SessionView: React.FC<SessionViewProps> = ({
     <>
       <div className="sessions-section">
         <div className="sessions-section-title">Current session</div>
-        <div className="session-name-input-row">
-          <input
-            className="session-name-input"
-            type="text"
-            placeholder="Session label..."
-            value={nameInput}
-            onChange={(e) => setNameInput(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') handleSetName(); }}
-            disabled={nameSaving}
-            maxLength={128}
-          />
-          <button
-            className="session-name-save"
-            onClick={handleSetName}
-            disabled={nameSaving || nameInput.trim() === (sessionName || '')}
-          >
-            {nameSaving ? '…' : <i className="fa-solid fa-check" aria-hidden="true" />}
-          </button>
-        </div>
+        {isOwner ? (
+          <div className="session-name-input-row">
+            <input
+              className="session-name-input"
+              type="text"
+              placeholder="Session label..."
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') handleSetName(); }}
+              disabled={nameSaving}
+              maxLength={128}
+            />
+            <button
+              className="session-name-save"
+              onClick={handleSetName}
+              disabled={nameSaving || nameInput.trim() === (sessionName || '')}
+            >
+              {nameSaving ? '…' : <i className="fa-solid fa-check" aria-hidden="true" />}
+            </button>
+          </div>
+        ) : (
+          <div className="session-current-name">{sessionName || sessionId || '—'}</div>
+        )}
 
         <div className="session-current">
           <div className="session-current-id">{sessionId || '—'}</div>
         </div>
 
-        {canSetWorkdir && (
+        {canSetWorkdir && isOwner && (
           <WorkdirEditor
             sessionId={sessionId}
             busy={isStreaming || compacting}
@@ -499,7 +509,8 @@ export const SessionView: React.FC<SessionViewProps> = ({
           />
         )}
 
-        <SessionMessaging sessionId={sessionId} />
+        {isOwner && <SessionSharing sessionId={sessionId} />}
+        {isOwner && <SessionMessaging sessionId={sessionId} />}
       </div>
 
       <div className="sessions-section">
@@ -529,6 +540,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
           <div className="session-list">
             {visibleSessions.map((session) => {
               const isCurrentSession = session.id === sessionId;
+              const sharedGuest = !!session.shared && !!session.owner && !!username && session.owner !== username;
               return (
                 <div
                   key={session.id}
@@ -541,6 +553,11 @@ export const SessionView: React.FC<SessionViewProps> = ({
                         {session.sessionName || session.id}
                         {session.streaming && <span className="badge warning session-live-flag" title="Its agent is working right now">working</span>}
                         {!session.streaming && session.active && <span className="session-live-flag" title="pi process running">running</span>}
+                        {session.shared && (
+                          <span className="badge info session-shared-flag" title={sharedGuest ? `Shared with you by ${session.owner}` : 'Shared with other users'}>
+                            {sharedGuest ? `shared by ${session.owner}` : 'shared'}
+                          </span>
+                        )}
                       </span>
                       <span className="session-item-time">{formatSessionTime(session.lastActivity)}</span>
                     </div>
@@ -561,7 +578,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
                       <i className="fa-solid fa-thumbtack" aria-hidden="true" /> {pinnedSessionFiles.includes(session.sessionFile) ? 'Unpin' : 'Pin'}
                     </button>
                   )}
-                  {!isCurrentSession && (
+                  {!sharedGuest && !isCurrentSession && (
                     <button
                       className="btn btn-danger btn session-delete-btn"
                       onClick={(e) => { e.stopPropagation(); handleDeleteSession(session.id); }}
@@ -570,7 +587,7 @@ export const SessionView: React.FC<SessionViewProps> = ({
                       delete
                     </button>
                   )}
-                  {isCurrentSession && (
+                  {!sharedGuest && isCurrentSession && (
                     <button
                       className="btn btn-warning btn session-clear-btn"
                       onClick={(e) => { e.stopPropagation(); handleClearSession(session); }}
@@ -579,13 +596,15 @@ export const SessionView: React.FC<SessionViewProps> = ({
                       clear
                     </button>
                   )}
-                  <button
-                    className="btn btn-ghost btn session-clone-btn"
-                    onClick={(e) => { e.stopPropagation(); openCloneForm(session); }}
-                    title="Clone session: copy its history into a new session"
-                  >
-                    clone
-                  </button>
+                  {!sharedGuest && (
+                    <button
+                      className="btn btn-ghost btn session-clone-btn"
+                      onClick={(e) => { e.stopPropagation(); openCloneForm(session); }}
+                      title="Clone session: copy its history into a new session"
+                    >
+                      clone
+                    </button>
+                  )}
                 </div>
               );
             })}
@@ -763,6 +782,106 @@ export const SessionPeerPicker: React.FC<{
           )}
         </div>
       )}
+    </div>
+  );
+};
+
+/**
+ * Owner-only sharing control for the CURRENT session. Usernames are free-text
+ * input (no user directory / autocomplete); the backend stores them without
+ * an existence check or error, so this UI cannot enumerate accounts.
+ */
+const SessionSharing: React.FC<{ sessionId: string | null }> = ({ sessionId }) => {
+  const [participants, setParticipants] = useState<string[] | null>(null);
+  const [nameInput, setNameInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!sessionId) return;
+    let cancelled = false;
+    setParticipants(null);
+    setError('');
+    apiJSON<any>(`${API.session.share}?sessionId=${encodeURIComponent(sessionId)}`)
+      .then((data) => { if (!cancelled) setParticipants(data?.participants ?? []); })
+      .catch((err) => { if (!cancelled) setError(err?.message || 'Failed to load sharing'); });
+    return () => { cancelled = true; };
+  }, [sessionId]);
+
+  const save = useCallback(async (next: string[]) => {
+    if (!sessionId) return;
+    setSaving(true);
+    setError('');
+    try {
+      const data = await apiSend<any>(API.session.share, 'PUT', { sessionId, users: next });
+      setParticipants(data?.participants ?? next);
+    } catch (err: any) {
+      setError(err?.message || 'Failed to save sharing');
+    } finally {
+      setSaving(false);
+    }
+  }, [sessionId]);
+
+  const add = () => {
+    const name = nameInput.trim();
+    if (!name || saving || !participants) return;
+    const next = participants.includes(name) ? participants : [...participants, name];
+    setNameInput('');
+    void save(next);
+  };
+
+  if (!sessionId) return null;
+  return (
+    <div className="session-sharing field">
+      <label className="field-label">Sharing</label>
+      <div className="field-hint">
+        Other autere users listed here can open this session, see its full transcript and tool output, send messages and follow-ups to the agent (which acts in your workspace), and chat with people in the session.
+      </div>
+      {participants === null ? (
+        <div className="field-hint">Loading…</div>
+      ) : (
+        <>
+          {participants.length > 0 && (
+            <div className="session-share-chips">
+              {participants.map((name) => (
+                <span key={name} className="session-share-chip">
+                  {name}
+                  <button
+                    type="button"
+                    className="session-share-chip-x"
+                    title={`Remove ${name}`}
+                    aria-label={`Remove ${name}`}
+                    disabled={saving}
+                    onClick={() => void save(participants.filter((p) => p !== name))}
+                  >
+                    <i className="fa-solid fa-xmark" aria-hidden="true" />
+                  </button>
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="session-share-input-row">
+            <input
+              className="session-share-input"
+              type="text"
+              placeholder="Username"
+              value={nameInput}
+              disabled={saving}
+              onChange={(e) => setNameInput(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); add(); } }}
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-info"
+              disabled={saving || !nameInput.trim()}
+              onClick={add}
+            >
+              Add
+            </button>
+          </div>
+        </>
+      )}
+      {error && <div className="field-hint" style={{ color: 'var(--c-danger-strong)' }}>{error}</div>}
     </div>
   );
 };

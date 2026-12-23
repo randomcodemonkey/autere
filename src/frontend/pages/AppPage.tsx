@@ -41,7 +41,7 @@ import { apiJSON, apiBody, apiSend, JSON_HEADERS } from '../api';
 import { uiSessionName } from '../session-name';
 import { useSessionStream } from '../hooks/useSessionStream';
 import { ExtensionUiModal } from '../components/ExtensionUiModal';
-import type { SSEMessage, SessionInfo, Issue, ToolScript } from '../types';
+import type { SSEMessage, SessionInfo, Issue, ToolScript, StreamMessage } from '../types';
 import { getStored, setStored } from '../storage';
 
 /** Combine base auth/SSE status with session streaming state */
@@ -176,6 +176,7 @@ export function AppPage({
     sessionState, setSessionState,
     stats,
     streamHistory,
+    roomMessages,
     pendingUser, setPendingUser,
     extensions,
     models, setModels,
@@ -197,6 +198,7 @@ export function AppPage({
     pageHandlerRef,
     setRestarting,
     onBootstrapped: () => setRestartingBackend(false),
+    username,
   });
   // Issues: one fetch feeds both the view and the header's unacknowledged
   // badge; the backend broadcasts 'issues' after every agent/user change.
@@ -236,6 +238,8 @@ export function AppPage({
   }, [setAvailableSessions]);
 
   const currentSessionId = urlSessionId || sessionState.sessionId;
+  const isOwner = !sessionState.owner || !username || sessionState.owner === username;
+  const isShared = !!sessionState.shared || !isOwner;
 
   // RootRedirect failures (e.g. sandbox/docker unavailable during the very
   // first session create) are stashed there — surface once in the error
@@ -252,37 +256,40 @@ export function AppPage({
   // Cancel a queued (steer/follow-up) message: optimistic UI removal; the
   // backend prunes pi's queue and broadcasts history_remove for the
   // committed pending copy in streamHistory.
-  const handleCancelPending = useCallback(async (text: string) => {
+  const handleCancelPending = useCallback(async (id: string, text?: string) => {
     try {
-      await apiSend(API.session.pending, 'DELETE', { text, sessionId: targetSessionRef.current });
+      await apiSend(API.session.pending, 'DELETE', { id, sessionId: targetSessionRef.current });
     } catch {
       // Already consumed by pi — nothing was queued to cancel
       return false;
     }
-    setPendingUser((prev) => prev.filter((p) => p.text !== text || p.pendingSessionId !== currentSessionId));
+    setPendingUser((prev) => prev.filter((p) => p.pendingId !== id && !(text && !p.pendingId && p.text === text)));
     return true;
-  }, [setPendingUser, targetSessionRef, currentSessionId]);
+  }, [setPendingUser, targetSessionRef]);
 
   /**
    * Re-queue a modified pending message: cancel, then send the new text with
    * the same queue type. If the cancel fails pi already consumed it and the
    * edit is dropped (the model saw the original).
    */
-  const handleModifyPending = useCallback(async (text: string, newText: string, type: 'steer' | 'followUp') => {
-    if (!(await handleCancelPending(text))) return false;
+  const handleModifyPending = useCallback(async (id: string, newText: string, type: 'steer' | 'followUp') => {
+    if (!(await handleCancelPending(id))) return false;
     try {
-      await apiJSON(API.session.messages, {
+      const data = await apiJSON<any>(API.session.messages, {
         method: 'POST',
         headers: JSON_HEADERS,
         body: JSON.stringify({ message: newText, type, sessionId: targetSessionRef.current }),
       });
+      setPendingUser((prev) => [...prev, {
+        role: 'user', text: newText, author: username ?? undefined, streaming: false, pending: true,
+        pendingId: data?.id, pendingSessionId: targetSessionRef.current, timestamp: Date.now(),
+      }]);
     } catch {
       setSessionError(`Queued message cancelled, but sending the edited text failed.`);
       return true;
     }
-    setPendingUser((prev) => [...prev, { role: 'user', text: newText, streaming: false, pending: true, pendingSessionId: targetSessionRef.current, timestamp: Date.now() }]);
     return true;
-  }, [handleCancelPending, targetSessionRef, setSessionError, setPendingUser]);
+  }, [handleCancelPending, targetSessionRef, setSessionError, setPendingUser, username]);
 
   const handleLogout = useCallback(async () => {
     await logout();
@@ -477,6 +484,13 @@ export function AppPage({
       // those copies visible forever.
       !streamHistory.some((m) => m.role === 'user' && !m.streaming && (m.text === p.text || m.text.startsWith(p.text))),
   );
+  const roomStreamMessages: StreamMessage[] = roomMessages.map((r) => ({
+    id: r.id, role: 'chat', text: r.text, author: r.author, timestamp: r.ts, streaming: false,
+  }));
+  const chatMessages = roomStreamMessages.length === 0
+    ? [...streamHistory, ...visiblePendingUser]
+    : [...streamHistory, ...visiblePendingUser, ...roomStreamMessages]
+      .sort((a, b) => (a.timestamp ?? 0) - (b.timestamp ?? 0));
   const { type: statusType, text: statusText } = computeStatus(baseStatusType, baseStatusText, sessionState);
 
   if (creatingSession) {
@@ -519,6 +533,8 @@ export function AppPage({
         persona={sessionState.persona}
         onPersonaChange={handlePersonaChange}
         impersonating={impersonating}
+        isOwner={isOwner}
+        username={username}
       />
 
       <main className="chrome-main">
@@ -547,6 +563,7 @@ export function AppPage({
             onRestartBackend={handleRestartBackend}
             onLogout={handleLogout}
             sessionActive={availableSessions.find((x) => x.id === (urlSessionId || sessionState.sessionId))?.active ?? true}
+            isOwner={isOwner}
             onActivateSession={handleActivateSession}
             onCompact={handleCompact}
             compacting={sessionState.compacting}
@@ -574,12 +591,14 @@ export function AppPage({
               onTogglePinnedSession={handleTogglePinnedSession}
               switching={switchingSession}
               models={models}
+              username={username}
+              isOwner={isOwner}
             />
             </ErrorBoundary>
           )}
           {activeView === 'chat' && (
             <ErrorBoundary key="v-chat" name="Chat">
-            <StreamCard messages={[...streamHistory, ...visiblePendingUser]} isStreaming={sessionState.isStreaming} compacting={sessionState.compacting} onNewSession={() => { setNewFormRequested(true); handleSetView('sessions'); }} onGoToView={(v) => handleSetView(v === 'files' ? 'edits' : v)} onSetModel={handleCommandSetModel} onSetPersona={handleCommandSetPersona} modelNames={models.map((m) => m.id)} onCompact={handleCompact} onAbort={handleAbort} onCommandError={setSessionError} steerPending={sessionState.steerPending} followUpPending={sessionState.followUpPending} steerQueue={sessionState.steerQueue} followUpQueue={sessionState.followUpQueue} onModifyPending={handleModifyPending} model={sessionState.model} models={models} onModelsFetched={setModels} onSent={(text, _type, pendingSessionId) => setPendingUser((prev) => [...prev, { role: 'user', text, streaming: false, pending: true, pendingSessionId, timestamp: Date.now() }])} onCancelPending={handleCancelPending} sessionId={urlSessionId || sessionState.sessionId} sessionName={sessionState.sessionName} />
+            <StreamCard messages={chatMessages} isStreaming={sessionState.isStreaming} compacting={sessionState.compacting} onNewSession={() => { setNewFormRequested(true); handleSetView('sessions'); }} onGoToView={(v) => handleSetView(v === 'files' ? 'edits' : v)} onSetModel={handleCommandSetModel} onSetPersona={handleCommandSetPersona} modelNames={models.map((m) => m.id)} onCompact={handleCompact} onAbort={isOwner ? handleAbort : undefined} onCommandError={setSessionError} steerPending={sessionState.steerPending} followUpPending={sessionState.followUpPending} steerQueue={sessionState.steerQueue} followUpQueue={sessionState.followUpQueue} onModifyPending={handleModifyPending} model={sessionState.model} models={models} onModelsFetched={setModels} onSent={(text, _type, pendingSessionId, id) => setPendingUser((prev) => [...prev, { role: 'user', text, author: username ?? undefined, streaming: false, pending: true, pendingId: id, pendingSessionId, timestamp: Date.now() }])} onCancelPending={handleCancelPending} sessionId={urlSessionId || sessionState.sessionId} sessionName={sessionState.sessionName} isOwner={isOwner} shared={isShared} currentUser={username} assetSessionId={isOwner ? null : currentSessionId} />
             </ErrorBoundary>
           )}
           {activeView === 'settings' && (

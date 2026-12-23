@@ -91,6 +91,10 @@ export const API = {
     /** Answer a pending extension UI dialog (select/confirm/input/editor) */
     extensionUi: `${P}/session/extension-ui`,
     pending: `${P}/session/pending`,
+    /** Session sharing ACL (GET owner-only list, PUT replace participants) */
+    share: `${P}/session/share`,
+    /** Human-to-human chat in a shared session (never sent to the agent) */
+    chat: `${P}/session/chat`,
     fileChangesQuery: (id: string) => `sessionId=${encodeURIComponent(id)}`,
   },
 

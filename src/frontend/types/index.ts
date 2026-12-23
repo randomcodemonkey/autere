@@ -55,11 +55,28 @@ export interface SessionState {
   compacting: boolean;
   /** Persona bound to the current session — null/undefined when none */
   persona?: { id: string; name: string } | null;
+  /** Owner username (whose env/process owns this session) */
+  owner?: string;
+  /** True when this session is shared (participants exist / viewing a share) */
+  shared?: boolean;
   steerPending?: number;
   followUpPending?: number;
-  /** Queued message texts, in pi's order (attachment notes stripped) */
-  steerQueue?: string[];
-  followUpQueue?: string[];
+  /** Queued messages, in pi's order, with author/id for every viewer */
+  steerQueue?: PendingQueueEntry[];
+  followUpQueue?: PendingQueueEntry[];
+}
+
+export interface PendingQueueEntry {
+  id: string;
+  text: string;
+  author?: string | null;
+}
+
+export interface RoomMessage {
+  id: string;
+  author: string;
+  text: string;
+  ts: number;
 }
 
 export interface TokenUsage {
@@ -94,6 +111,10 @@ export interface StreamImage {
 export interface StreamMessage {
   role: string;
   text: string;
+  /** Author username for user-role / human chat messages */
+  author?: string;
+  /** Queue entry id on a pending user message (the cancel/edit target) */
+  pendingId?: string;
   streaming?: boolean;
   timestamp?: number;
   isError?: boolean;
@@ -178,6 +199,10 @@ export interface SessionInfo {
   streaming?: boolean;
   /** Compact in progress */
   compacting?: boolean;
+  /** Session owner (the user whose pi env holds it) */
+  owner?: string;
+  /** True when the session is shared with other users (or viewed via a share) */
+  shared?: boolean;
 }
 
 /** Extension UI dialog pi is blocked on (null payload = dismissed/answered) */
@@ -208,6 +233,9 @@ export type SSEEventType =
   | 'extensions'
   | 'models'
   | 'sessions'
+  | 'share'
+  | 'session_revoked'
+  | 'chat_message'
   | 'tasks'
   | 'issues'
   | 'tools'

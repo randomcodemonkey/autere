@@ -50,6 +50,44 @@ describe('SessionModal', () => {
       success: true,
       data: { parent: null, children: [], peers: [], candidates: [] },
     }).as('links');
+    cy.intercept('GET', '**/api/v1/session/share*', { success: true, data: { owner: 'admin', participants: [] } }).as('share');
+  });
+
+  it('adds and removes sharing participants by free-text username', () => {
+    let participants: string[] = [];
+    cy.intercept('PUT', '**/api/v1/session/share', (req) => {
+      // Backend echoes valid typed names without existence validation
+      participants = req.body.users;
+      req.reply({ success: true, data: { owner: 'admin', participants } });
+    }).as('saveShare');
+
+    mountModal({ username: 'admin', isOwner: true });
+    cy.get('.session-share-input').type('bob{enter}');
+    cy.wait('@saveShare').its('request.body').should('deep.equal', { sessionId: 'aaaa1111-0000', users: ['bob'] });
+    cy.get('.session-share-chip').should('have.length', 1).and('contain', 'bob');
+
+    cy.get('.session-share-input').type('ghost{enter}');
+    cy.wait('@saveShare').its('request.body.users').should('deep.equal', ['bob', 'ghost']);
+    cy.get('.session-share-chip').should('have.length', 2).and('contain', 'ghost');
+
+    cy.get('.session-share-chip').eq(0).find('.session-share-chip-x').click();
+    cy.wait('@saveShare').its('request.body.users').should('deep.equal', ['ghost']);
+    cy.get('.session-share-chip').should('have.length', 1).and('contain', 'ghost');
+  });
+
+  it('hides sharing controls and marks sessions shared by another user for guests', () => {
+    cy.intercept('GET', '**/api/v1/sessions', {
+      success: true,
+      data: [
+        { ...SESSIONS[0], id: 'shared1', sessionFile: '/s/shared1.jsonl', sessionName: 'Shared one', owner: 'alice', shared: true },
+      ],
+    }).as('sessions');
+    mountModal({ username: 'bob', isOwner: false });
+    cy.get('.session-sharing').should('not.exist');
+    cy.get('.session-item').should('have.length', 1);
+    cy.get('.session-shared-flag').should('contain', 'shared by alice');
+    cy.get('.session-delete-btn').should('not.exist');
+    cy.get('.session-clone-btn').should('not.exist');
   });
 
   it('edits the current session\'s messaging grants', () => {

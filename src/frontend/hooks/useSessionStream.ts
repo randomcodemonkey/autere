@@ -11,6 +11,7 @@ import type {
   SessionInfo,
   SSEMessage,
   ExtensionUiRequest,
+  RoomMessage,
 } from '../types';
 
 // Session-scoped SSE events carry the CANONICAL session id, but the URL may
@@ -59,13 +60,16 @@ export function useSessionStream(opts: {
   pageHandlerRef: React.MutableRefObject<(msg: SSEMessage) => void>;
   setRestarting: (v: boolean) => void;
   onBootstrapped?: () => void;
+  username?: string | null;
 }) {
-  const { authenticated, urlSessionId, sseConnected, baseStatusType, pageHandlerRef, setRestarting, onBootstrapped } = opts;
+  const { authenticated, urlSessionId, sseConnected, baseStatusType, pageHandlerRef, setRestarting, onBootstrapped, username } = opts;
   const navigate = useNavigate();
 
   const [sessionState, setSessionState] = useState<SessionState>(INITIAL_SESSION_STATE);
   const [stats, setStats] = useState<SessionStats>(EMPTY_STATS);
   const [streamHistory, setStreamHistory] = useState<StreamMessage[]>([]);
+  // Human ("People") room chat for shared sessions — separate from pi history.
+  const [roomMessages, setRoomMessages] = useState<RoomMessage[]>([]);
   // Optimistic user messages: shown immediately after a successful send,
   // removed once the backend broadcast carries the same text.
   const [pendingUser, setPendingUser] = useState<StreamMessage[]>([]);
@@ -103,6 +107,10 @@ export function useSessionStream(opts: {
   // navigation must NOT affect the newly viewed session's state.
   const viewedSessionRef = useRef<string | null>(null);
   viewedSessionRef.current = urlSessionId || null;
+  const usernameRef = useRef<string | null>(username ?? null);
+  usernameRef.current = username ?? null;
+  const sessionOwnerRef = useRef<string | null>(null);
+  sessionOwnerRef.current = sessionState.owner ?? null;
 
   // Last time an ACCEPTED live status event arrived — bootstrap snapshots
   // older than this must not apply their transient flags (see below).
@@ -121,6 +129,7 @@ export function useSessionStream(opts: {
   const resetSessionUI = useCallback(() => {
     pendingDeltaRef.current = null; // drop stale delta from the previous session
     setStreamHistory([]);
+    setRoomMessages([]);
     setPendingUser([]);
     setStats(EMPTY_STATS);
     setExtensionUi(null);
@@ -355,9 +364,31 @@ export function useSessionStream(opts: {
       }
       case 'extension_ui': {
         // pi is blocked on a dialog (select/confirm/input/editor); null means
-        // it was answered elsewhere or the process went away.
+        // it was answered elsewhere or the process went away. Shared
+        // participants cannot answer owner dialogs; keep it hidden for them.
         if (!inViewedSession(viewedSessionRef.current, msg.sessionId)) break;
-        setExtensionUi(msg.data || null);
+        const sharedViewer = !!sessionOwnerRef.current && !!usernameRef.current && sessionOwnerRef.current !== usernameRef.current;
+        setExtensionUi(sharedViewer ? null : (msg.data || null));
+        break;
+      }
+      case 'chat_message': {
+        if (!inViewedSession(viewedSessionRef.current, msg.sessionId)) break;
+        const m = msg.data as RoomMessage | undefined;
+        if (!m?.id) break;
+        setRoomMessages((prev) => prev.some((x) => x.id === m.id) ? prev : [...prev, m]);
+        break;
+      }
+      case 'share': {
+        if (!inViewedSession(viewedSessionRef.current, msg.sessionId)) break;
+        setSessionState((prev: any) => ({ ...prev, shared: !!msg.data?.shared }));
+        break;
+      }
+      case 'session_revoked': {
+        const viewed = viewedSessionRef.current;
+        if (viewed && msg.sessionId && msg.sessionId !== viewed) break;
+        resetSessionUI();
+        try { sessionStorage.setItem('bootstrapError', 'Access to this session was revoked.'); } catch { /* ignore */ }
+        navigate('/', { replace: true });
         break;
       }
       case 'models':
@@ -407,9 +438,12 @@ export function useSessionStream(opts: {
     setSessionsLoaded(true);
     setModels(d.availableModels ?? []);
     setExtensions(d.extensions ?? []);
+    setRoomMessages(d.roomLog ?? []);
     // A dialog pi is blocked on survives session switches only via the
-    // bootstrap payload (SSE is live-only) — replay it here.
-    setExtensionUi(d.extensionUi ?? null);
+    // bootstrap payload (SSE is live-only) — replay it here, owner only.
+    const owner = d.sessionState?.owner;
+    const sharedViewer = !!owner && !!usernameRef.current && owner !== usernameRef.current;
+    setExtensionUi(sharedViewer ? null : (d.extensionUi ?? null));
   }, []);
 
   // ── Bootstrap: ONE request loads everything at (re)load time ──
@@ -584,6 +618,7 @@ export function useSessionStream(opts: {
     respondExtensionUi,
     stats,
     streamHistory,
+    roomMessages,
     pendingUser, setPendingUser,
     extensions,
     models, setModels,

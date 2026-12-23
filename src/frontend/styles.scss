@@ -1269,6 +1269,17 @@ html, body {
 }
 
 .stream-role-user      { color: var(--c-warning); }
+.stream-role-chat      { color: var(--c-info); }
+.stream-chat-badge {
+  font-size: 0.6rem;
+  font-weight: 400;
+  color: var(--c-text-dim);
+  border: 1px solid var(--c-border);
+  border-radius: 0.5rem;
+  padding: 0 0.3rem;
+  margin-left: 0.35rem;
+  text-transform: none;
+}
 
 // Optimistic (not yet confirmed by backend broadcast) user message
 .stream-msg-pending {
@@ -2344,6 +2355,52 @@ html, body {
   font-size: 0.8rem;
   color: var(--c-text-2);
 }
+
+.session-sharing { margin-top: 0.75rem; }
+.session-share-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.35rem 0;
+}
+.session-share-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.35rem;
+  border: 1px solid var(--c-border);
+  border-radius: 0.75rem;
+  background: var(--c-surface-2);
+  font-size: 0.78rem;
+}
+.session-share-chip-x {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-size: 0.7rem;
+  color: var(--c-text-ghost-2);
+  cursor: pointer;
+  &:hover { color: var(--c-danger-strong, var(--c-text-1)); }
+}
+.session-share-input-row {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.35rem;
+}
+.session-share-input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--c-border);
+  border-radius: 0.4rem;
+  background: var(--c-input-bg);
+  color: var(--c-text);
+  font-size: 0.82rem;
+}
+.session-shared-flag { margin-left: 0.35rem; }
+.session-current-name { font-size: 0.9rem; font-weight: 600; }
 
 .session-peers {
   position: relative;
@@ -3576,6 +3633,22 @@ textarea.skills-textarea {
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+}
+.pending-message-author {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--c-text-2);
+  margin-right: auto;
+}
+.pending-message-readonly {
+  font-size: 0.72rem;
+  color: var(--c-text-faint);
+}
+.pending-message-text--readonly {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  border-style: dashed;
+  color: var(--c-text-2);
 }
 
 .pending-message-actions {

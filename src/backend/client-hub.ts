@@ -1,23 +1,30 @@
 /**
- * Per-user client hub.
+ * Per-user client hub with shared-session fanout.
  *
  * Two maps per user:
- * - bindings: clientId → the pi session file the client is VIEWING. Durable —
- *   survives SSE reconnects and page reloads (same tab keeps its
- *   autere-client-id via sessionStorage). Only bootstrap/switch/new-session
- *   change it. This ordering matters: a page's bootstrap fetch can land
- *   BEFORE its SSE connection registers, and the binding must survive that.
+ * - bindings: clientId -> the session the client is VIEWING ({ owner,
+ *   sessionId, sessionFile }). Durable — survives SSE reconnects and page
+ *   reloads (same tab keeps its autere-client-id via sessionStorage). Only
+ *   bootstrap/activate/switch/new-session change it. A shared session binds
+ *   to the OWNER's session (owner !== user), while the stream still lives
+ *   under the viewing user.
  * - streams: the live SSE transports, keyed by the same client id. Ephemeral.
  *
- * Events route to the clients whose BINDING matches the session, across all
- * the user's pi processes. This is what lets several pi processes stream in
- * parallel while each dashboard client sees exactly its session. Replaces the
- * old per-process peer registry ("active elsewhere") — with one process per
- * session there is no cross-process forwarding at all.
+ * Events route to clients whose binding matches the session, across all
+ * viewers allowed by the share ACL. Access is re-checked on every delivery,
+ * so revocation is immediate even before the explicit revoke sweep.
  */
 
 import type { ServerResponse } from 'http';
 import { log } from './logger.js';
+import { sessionParticipants, canAccessSession } from './session-shares.js';
+
+export interface ClientBinding {
+  /** User whose pi env/process owns the session */
+  owner: string;
+  sessionId: string | null;
+  sessionFile: string | null;
+}
 
 /** Buffered bytes that mark a client as possibly stalled (see writeFrame). */
 const SSE_BACKLOG_SOFT_BYTES = 8 * 1024 * 1024;
@@ -29,10 +36,10 @@ const SSE_BACKLOG_HARD_BYTES = 32 * 1024 * 1024;
 /** When each response first went over the soft backlog limit. */
 const backlogSince = new WeakMap<ServerResponse, number>();
 
-const bindingsByUser = new Map<string, Map<string, string | null>>();
+const bindingsByUser = new Map<string, Map<string, ClientBinding | null>>();
 const streamsByUser = new Map<string, Map<string, ServerResponse>>();
 
-function userBindings(user: string): Map<string, string | null> {
+function userBindings(user: string): Map<string, ClientBinding | null> {
   let m = bindingsByUser.get(user);
   if (!m) {
     m = new Map();
@@ -50,7 +57,7 @@ function userStreams(user: string): Map<string, ServerResponse> {
   return m;
 }
 
-/** Register an SSE transport for a client (fires on res close → drop transport only). */
+/** Register an SSE transport for a client (fires on res close -> drop transport only). */
 export function registerClient(user: string, clientId: string, res: ServerResponse): void {
   const streams = userStreams(user);
   const prev = streams.get(clientId);
@@ -70,23 +77,29 @@ export function registerClient(user: string, clientId: string, res: ServerRespon
   });
 }
 
-/** Which session file this client is viewing (null = unknown yet) */
-export function getClientSession(user: string, clientId: string | null): string | null {
+/** The full session binding of a client (owner-aware). */
+export function getClientBinding(user: string, clientId: string | null): ClientBinding | null {
   if (!clientId) return null;
   return userBindings(user).get(clientId) ?? null;
+}
+
+/** Which session file this client is viewing (null = unknown yet) */
+export function getClientSession(user: string, clientId: string | null): string | null {
+  const b = getClientBinding(user, clientId);
+  return b?.sessionFile ?? null;
 }
 
 /** Bindings kept per user; honestly stale tab ids are evicted oldest-first
  *  once the cap is hit (live tabs re-bind on their next call). */
 const MAX_BINDINGS_PER_USER = 200;
 
-/** Bind a client to a session file (null = detach) */
-export function setClientSession(user: string, clientId: string | null, sessionFile: string | null): void {
+/** Bind a client to a session (null = detach) */
+export function setClientSession(user: string, clientId: string | null, binding: ClientBinding | null): void {
   if (!clientId) return;
-  log.userSession.debug(`[hub] bind client=${clientId} -> ${sessionFile ?? 'null'}`);
+  log.userSession.debug(`[hub] bind client=${clientId} -> ${binding ? `${binding.owner}/${binding.sessionId ?? binding.sessionFile}` : 'null'}`);
   const bindings = userBindings(user);
   const existed = bindings.has(clientId);
-  bindings.set(clientId, sessionFile);
+  bindings.set(clientId, binding);
   if (!existed && bindings.size > MAX_BINDINGS_PER_USER) {
     const streams = streamsByUser.get(user);
     for (const key of bindings.keys()) {
@@ -129,16 +142,34 @@ function writeFrame(res: ServerResponse, msg: string, clientId: string, streams:
   }
 }
 
-/** Write an SSE event to all of the user's clients viewing sessionFile */
-export function deliverToSession(user: string, sessionFile: string | null, data: any): void {
-  if (!sessionFile) return;
-  const streams = streamsByUser.get(user);
-  const bindings = userBindings(user);
-  if (!streams) return;
+function bindingMatches(b: ClientBinding | null, owner: string, sessionId: string | null | undefined, sessionFile: string | null | undefined): boolean {
+  if (!b || b.owner !== owner) return false;
+  if (sessionFile && b.sessionFile === sessionFile) return true;
+  if (sessionId && b.sessionId === sessionId) return true;
+  return false;
+}
+
+/**
+ * Write an SSE event to all clients viewing one session: the owner's own
+ * clients plus participants explicitly listed in the share ACL (re-checked
+ * per delivery, so revocation takes effect immediately).
+ */
+export function deliverToSession(owner: string, sessionId: string | null | undefined, sessionFile: string | null | undefined, data: any): void {
+  if (!owner || (!sessionId && !sessionFile)) return;
   const msg = `data: ${JSON.stringify(data)}\n\n`;
-  for (const [clientId, res] of streams) {
-    if (bindings.get(clientId) !== sessionFile) continue;
-    writeFrame(res, msg, clientId, streams);
+  const recipients = new Set<string>([owner]);
+  if (sessionId) {
+    for (const p of sessionParticipants(owner, sessionId, sessionFile)) recipients.add(p);
+  }
+  for (const user of recipients) {
+    if (user !== owner && !canAccessSession(user, owner, sessionId ?? '', sessionFile)) continue;
+    const streams = streamsByUser.get(user);
+    const bindings = bindingsByUser.get(user);
+    if (!streams || !bindings) continue;
+    for (const [clientId, res] of streams) {
+      if (!bindingMatches(bindings.get(clientId) ?? null, owner, sessionId, sessionFile)) continue;
+      writeFrame(res, msg, clientId, streams);
+    }
   }
 }
 
@@ -150,10 +181,36 @@ export function broadcastToUser(user: string, data: any): void {
   for (const [clientId, res] of streams) writeFrame(res, msg, clientId, streams);
 }
 
-/** All session files currently viewed by the user's clients */
+/**
+ * Explicitly detach a user's clients from a session (share revoked / session
+ * deleted) and notify them. Also removes stale bindings for disconnected tabs.
+ * Returns the users whose bindings were dropped.
+ */
+export function revokeSessionViewers(owner: string, sessionId: string, sessionFile?: string | null): string[] {
+  const affected = new Set<string>();
+  for (const [user, bindings] of bindingsByUser) {
+    if (user === owner) continue;
+    for (const [clientId, binding] of [...bindings]) {
+      if (!bindingMatches(binding, owner, sessionId, sessionFile)) continue;
+      if (canAccessSession(user, owner, sessionId, sessionFile)) continue;
+      bindings.delete(clientId);
+      affected.add(user);
+      const streams = streamsByUser.get(user);
+      const res = streams?.get(clientId);
+      if (res && streams) {
+        writeFrame(res, `data: ${JSON.stringify({ type: 'session_revoked', sessionId, data: { sessionId, owner } })}\n\n`, clientId, streams);
+      }
+    }
+  }
+  return [...affected];
+}
+
+/** All session files currently viewed by the user's own clients */
 export function viewedSessions(user: string): Set<string | null> {
   const out = new Set<string | null>();
-  for (const f of userBindings(user).values()) out.add(f);
+  for (const b of userBindings(user).values()) {
+    if (b && b.owner === user) out.add(b.sessionFile);
+  }
   return out;
 }
 

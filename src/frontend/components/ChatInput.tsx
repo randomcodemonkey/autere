@@ -4,6 +4,7 @@ import { apiJSON, JSON_HEADERS } from '../api';
 import { PendingMessagesModal } from './PendingMessagesModal';
 import { getStored, setStored } from '../storage';
 import type { PendingType } from './PendingMessagesModal';
+import type { PendingQueueEntry } from '../types';
 
 // CodeMirror markdown editor loads as a separate chunk — it's only used on
 // desktop, and the initial bundle stays lean.
@@ -32,7 +33,7 @@ interface ChatInputProps {
   onError?: (message: string) => void;
   /** Called after a successful send with the sent text and type — used for
    * optimistic display of the user message in the chat. */
-  onSent?: (text: string, type: 'prompt' | 'steer' | 'followUp', sessionId?: string | null) => void;
+  onSent?: (text: string, type: 'prompt' | 'steer' | 'followUp', sessionId?: string | null, id?: string) => void;
   /** Abort the running turn — the only abort control reachable from chat */
   onAbort?: () => void;
   disabled?: boolean; // true when compacting — disables everything
@@ -40,15 +41,20 @@ interface ChatInputProps {
   isActive?: boolean; // true when streaming or compacting — blocks /new command
   steerPending?: number; // queued steer messages (from pi's queue_update)
   followUpPending?: number; // queued follow-up messages
-  /** Queued message texts, shown by the pending-messages modal */
-  steerQueue?: string[];
-  followUpQueue?: string[];
-  /** Remove one queued message; false when pi already consumed it */
-  onCancelPending?: (text: string) => Promise<boolean>;
-  /** Replace a queued message; false when pi already consumed it */
-  onModifyPending?: (text: string, newText: string, type: PendingType) => Promise<boolean>;
+  /** Queued messages (id/text/author), shown by the pending-messages modal */
+  steerQueue?: PendingQueueEntry[];
+  followUpQueue?: PendingQueueEntry[];
+  /** Remove one queued message by id; false when pi already consumed it */
+  onCancelPending?: (id: string, text?: string) => Promise<boolean>;
+  /** Replace a queued message by id; false when pi already consumed it */
+  onModifyPending?: (id: string, newText: string, type: PendingType) => Promise<boolean>;
   /** Active session id — keys the persisted input draft (survives tab navigation + reloads) */
   sessionId?: string | null;
+  /** True when this session is shared (owner has participants or viewer is a guest) */
+  shared?: boolean;
+  /** False for shared-session participants (owner-only controls hidden) */
+  isOwner?: boolean;
+  currentUser?: string | null;
 }
 
 // Detect touch devices: on mobile, the virtual keyboard's Return key should
@@ -81,7 +87,7 @@ const SLASH_COMMANDS: { cmd: string; use: string; description: string }[] = [
   { cmd: '/persona', use: '/persona <name>', description: 'Set the persona for this session.' },
 ];
 
-export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, onSetModel, onSetPersona, modelNames, onCompact, onError, onSent, onAbort, disabled, isStreaming, isActive, steerPending, followUpPending, steerQueue, followUpQueue, onCancelPending, onModifyPending, sessionId }) => {
+export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, onSetModel, onSetPersona, modelNames, onCompact, onError, onSent, onAbort, disabled, isStreaming, isActive, steerPending, followUpPending, steerQueue, followUpQueue, onCancelPending, onModifyPending, sessionId, shared, isOwner = true, currentUser }) => {
   // Draft persistence: the chat view unmounts on tab navigation (edits,
   // settings, ...) and the input text would be lost. Keep it in localStorage
   // keyed by session so each session remembers its own draft. ponytail:
@@ -211,6 +217,10 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
       const tokens = text.split(/\s+/);
       const cmd = tokens[0];
       const arg = tokens.slice(1).join(' ').trim();
+      if (!isOwner && ['/compact', '/model', '/persona', '/files'].includes(cmd)) {
+        onError?.('Only the session owner can do that.');
+        return;
+      }
       updateValue('');
       if (editAreaRef.current) editAreaRef.current.style.height = '';
 
@@ -275,18 +285,18 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
       const abort = new AbortController();
       const timeout = window.setTimeout(() => abort.abort(), 150_000);
       try {
-        await apiJSON(API.session.messages, {
+        const data = await apiJSON<any>(API.session.messages, {
           method: 'POST',
           headers: JSON_HEADERS,
           body: JSON.stringify({ message: text, type, sessionId, ...(images.length > 0 ? { images } : {}) }),
           signal: abort.signal,
         });
+        updateValue('');
+        setImages([]);
+        onSent?.(text, type, sessionId, data?.id);
       } finally {
         window.clearTimeout(timeout);
       }
-      updateValue('');
-      setImages([]);
-      onSent?.(text, type, sessionId);
       // Collapse the expanded input and release focus so the UI returns to
       // the compact one-row state after sending (Enter submit included).
       setFocused(false);
@@ -304,7 +314,36 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
     } finally {
       setSending(false);
     }
-  }, [value, images, onNewSession, onGoToView, onSetModel, onSetPersona, onCompact, onError, onSent, isActive, updateValue, sessionId]);
+  }, [value, images, onNewSession, onGoToView, onSetModel, onSetPersona, onCompact, onError, onSent, isActive, isOwner, updateValue, sessionId]);
+
+  /** Send the composed text to the human-only room chat (never reaches pi). */
+  const sendPeople = useCallback(async () => {
+    const text = value.trim();
+    if (!text || sending) return;
+    if (images.length > 0) {
+      onError?.('People chat is text only.');
+      return;
+    }
+    if (!shared) return;
+    setSending(true);
+    try {
+      await apiJSON(API.session.chat, {
+        method: 'POST',
+        headers: JSON_HEADERS,
+        body: JSON.stringify({ sessionId, message: text }),
+      });
+      updateValue('');
+      setFocused(false);
+      if (USE_MARKDOWN_EDITOR) editorApiRef.current?.blur();
+      else editAreaRef.current?.blur();
+      if (editAreaRef.current) editAreaRef.current.style.height = '';
+      requestAnimationFrame(() => window.scrollTo(0, 0));
+    } catch (err: any) {
+      onError?.(err?.message || 'Failed to send to people.');
+    } finally {
+      setSending(false);
+    }
+  }, [value, sending, images.length, shared, sessionId, onError, updateValue]);
 
   // Tab completion for slash commands (and /model, /persona arguments).
   // Completes to the longest common prefix of the candidates; a command with
@@ -505,6 +544,17 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
             >
               Follow-up{followUpPending ? <span className="badge warning pending-count">{followUpPending}</span> : null}
             </button>
+            {shared && (
+              <button
+                className="chat-send-btn chat-people-btn"
+                title="Send to people in this session (not the agent)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void sendPeople()}
+                disabled={!canSend}
+              >
+                People
+              </button>
+            )}
             {onAbort && (
               <button
                 className="chat-send-btn chat-abort-btn"
@@ -516,23 +566,38 @@ export const ChatInput: React.FC<ChatInputProps> = ({ onNewSession, onGoToView, 
             )}
           </div>
         ) : (
-          <button
-            className="chat-send-btn"
-            onMouseDown={(e) => e.preventDefault()} // keep textarea focus (no collapse)
-            onClick={() => send('prompt')}
-            disabled={canSend ? false : true}
-          >
-            Send
-          </button>
+          <div className="chat-action-buttons">
+            <button
+              className="chat-send-btn"
+              onMouseDown={(e) => e.preventDefault()} // keep textarea focus (no collapse)
+              onClick={() => send('prompt')}
+              disabled={canSend ? false : true}
+            >
+              Send
+            </button>
+            {shared && (
+              <button
+                className="chat-send-btn chat-people-btn"
+                title="Send to people in this session (not the agent)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => void sendPeople()}
+                disabled={!canSend}
+              >
+                People
+              </button>
+            )}
+          </div>
         )}
       </div>
       {showPending && (
         <PendingMessagesModal
           steer={steerQueue ?? []}
           followUp={followUpQueue ?? []}
+          currentUser={currentUser}
+          isOwner={isOwner}
           onClose={() => setShowPending(false)}
           onCancel={onCancelPending ?? (async () => false)}
-          onSave={onModifyPending ?? (async () => false)}
+          onSave={(id, _text, newText, type) => (onModifyPending ? onModifyPending(id, newText, type) : Promise.resolve(false))}
         />
       )}
       <input

@@ -55,6 +55,10 @@ export interface SessionInfo {
   streaming?: boolean;
   /** Compact in progress */
   compacting?: boolean;
+  /** Session owner (the user whose pi env holds it) */
+  owner?: string;
+  /** True when the session is shared with other users (or viewed via a share) */
+  shared?: boolean;
 }
 
 // ── Stream history types ──

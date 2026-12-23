@@ -314,10 +314,14 @@ interface ChatMessageProps {
   /** Stable per-message DOM identity — scroll anchoring looks it up after content updates */
   dataKey?: string;
   /** Present on pending (queued steer/follow-up) user messages — cancels it */
-  onCancelPending?: (text: string) => void;
+  onCancelPending?: (id: string, text?: string) => void;
+  /** True when the current user may cancel this pending message */
+  canCancelPending?: boolean;
+  /** When viewing a shared session, asset URLs scope to that session's owner */
+  assetSessionId?: string | null;
 }
 
-export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isAssistant, isToolResult, isLong, truncLen, lineCount, onCancelPending, dataKey }) => {
+export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isAssistant, isToolResult, isLong, truncLen, lineCount, onCancelPending, canCancelPending = true, assetSessionId, dataKey }) => {
   const [expanded, setExpanded] = useState(false);
   const [lightbox, setLightbox] = useState(false);
   // Tool command line: click toggles between one ellipsized line and full wrap
@@ -354,9 +358,12 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
   // Task deliveries (scheduled-task reports committed as user-role messages)
   // read like assistant output: markdown body, distinct "task" sender.
   const isTaskReport = role === 'taskReport';
-  const roleLabel = isTaskReport ? 'task' : role;
-  const renderMarkdown = isAssistant || isTaskReport || role === 'user';
-  const isNonText = displayText.startsWith('[') && !isTaskReport;
+  const isChat = role === 'chat';
+  // User-role messages carry the sender's username when known; legacy or
+  // unattributed messages fall back to the generic label.
+  const roleLabel = isChat ? (msg.author || 'people') : isTaskReport ? 'task' : role === 'user' ? (msg.author || 'user') : role;
+  const renderMarkdown = isAssistant || isTaskReport || isChat || role === 'user';
+  const isNonText = displayText.startsWith('[') && !isTaskReport && !isChat;
   const isError = msg.isError;
   const mdClass = renderMarkdown ? ' md-rendered' : '';
   const textClass = (isToolResult ? 'stream-tool-output' : 'stream-text' + (isNonText ? ' stream-non-text' : '') + mdClass) + (expanded ? ' expanded' : '') + (isError ? ' stream-error' : '');
@@ -376,7 +383,12 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
   // Preferred src: backend-served URL (small SSE payloads); inline base64
   // is only a fallback for entries predating the on-disk extraction.
   // url() adds the reverse-proxy base path — raw /api/... 404s behind it.
-  const imageSrc = (img: StreamImage) => (img.url ? url(img.url) : `data:${img.mimeType};base64,${img.data ?? ''}`);
+  const scopedUrl = (raw: string) => {
+    if (!assetSessionId) return url(raw);
+    const sep = raw.includes('?') ? '&' : '?';
+    return url(`${raw}${sep}sessionId=${encodeURIComponent(assetSessionId)}`);
+  };
+  const imageSrc = (img: StreamImage) => (img.url ? scopedUrl(img.url) : `data:${img.mimeType};base64,${img.data ?? ''}`);
 
   // Fetch the file's bytes (backend URL or inline data:) into a File.
   const toFile = async (mimeType: string, src: string, filename?: string): Promise<File> => {
@@ -428,9 +440,10 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
         <span>{roleLabel}</span>
         {ts && <span className="stream-timestamp">{ts}</span>}
         {msg.pending && <span className="stream-pending-indicator" title="Sending…"><i className="fa-solid fa-hourglass-half" aria-hidden="true" /> pending</span>}
-        {msg.pending && role === 'user' && onCancelPending && (
-          <button className="pending-cancel" title="Cancel this queued message" onClick={() => onCancelPending(displayText)}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
+        {msg.pending && role === 'user' && onCancelPending && canCancelPending && (
+          <button className="pending-cancel" title="Cancel this queued message" onClick={() => onCancelPending(msg.pendingId || msg.id || displayText, displayText)}><i className="fa-solid fa-xmark" aria-hidden="true" /></button>
         )}
+        {isChat && <span className="stream-chat-badge" title="Human chat — not sent to the agent">people</span>}
         {/* Single active indicator per message: toolCall entries render the
             cursor inside the command header, not out here as well. */}
         {msg.streaming && !(role === 'toolCall' && msg.toolCall) && <span className="stream-cursor" />}
@@ -493,7 +506,7 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
             {canShareFiles && (
               <button
                 className="file-dl"
-                onClick={() => void shareFile(msg.file!.mimeType || 'application/octet-stream', url(API.files(msg.file!.savedName)), msg.file!.name)}
+                onClick={() => void shareFile(msg.file!.mimeType || 'application/octet-stream', scopedUrl(API.files(msg.file!.savedName)), msg.file!.name)}
               >
                 Share
               </button>
@@ -501,13 +514,13 @@ export const ChatMessage = memo<ChatMessageProps>(({ msg, role, displayText, isA
             {(!isTouchDevice || !canShareFiles) && (
               <a
                 className="file-dl"
-                href={url(API.files(msg.file.savedName))}
+                href={scopedUrl(API.files(msg.file.savedName))}
                 download={msg.file.name}
                 onClick={(e) => {
                   // Blob download — never navigate (iOS PWA preview otherwise
                   // covers the app, no way back).
                   e.preventDefault();
-                  void downloadFile(msg.file!.mimeType || 'application/octet-stream', url(API.files(msg.file!.savedName)), msg.file!.name)
+                  void downloadFile(msg.file!.mimeType || 'application/octet-stream', scopedUrl(API.files(msg.file!.savedName)), msg.file!.name)
                     .catch((err) => console.error('File download failed:', err));
                 }}
               >
