@@ -298,6 +298,19 @@ describe('ChatMessage — mermaid diagrams', () => {
     cy.get('.modal-diagram .diagram-svg svg text').should('contain', 'client');
   });
 
+  it('recognises a diagram written without the mermaid label', () => {
+    const unlabelled = 'Proposed architecture\n\n```\ngraph TD\n    A --> B\n```\n';
+    mountWith(unlabelled);
+    cy.get('.stream-diagram-btn').should('have.length', 1);
+    mountWith('```text\ngraph LR\n    A --> B\n```');
+    cy.get('.stream-diagram-btn').should('have.length', 1);
+  });
+
+  it('does not offer non-diagram code blocks', () => {
+    mountWith('```js\ngraph = build_graph()\n```\n\n```\nconst x = 1;\n```');
+    cy.get('.stream-diagram-btn').should('not.exist');
+  });
+
   it('does not offer a diagram while the message streams', () => {
     mountWith('```mermaid\n' + diagram + '\n```', true);
     cy.get('.stream-diagram-btn').should('not.exist');

@@ -183,12 +183,25 @@ export function renderMd(text: string): string {
   return DOMPurify.sanitize(html);
 }
 
-// ```mermaid / ~~~mermaid fences, with an optional trailing info string.
-// An unclosed fence still matches (up to the end) - the message is only
-// offered once it is complete, so that case is just a malformed diagram.
-const MERMAID_FENCE = /(?:^|\n)[ \t]*(?:```|~~~)[ \t]*mermaid\b[^\n]*\n([\s\S]*?)(?:\n[ \t]*(?:```|~~~)[ \t]*(?=\n|$)|$)/g;
+// Any fenced block: fence, info string, body. An unclosed fence still matches
+// (up to the end) - the message is only offered once it is complete, so that
+// case is just a malformed diagram.
+const FENCE = /(?:^|\n)[ \t]*(`{3,}|~{3,})[ \t]*([^\n`]*)\n([\s\S]*?)(?:\n[ \t]*\1[ \t]*(?=\n|$)|$)/g;
+
+// Mermaid diagram header. Models often write the source in a plain fence, so
+// the first line decides as well as the `mermaid` label.
+const MERMAID_START = /^[ \t]*(?:(?:flowchart|graph)[ \t]+(?:TB|TD|BT|RL|LR)\b|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|gitGraph|mindmap|timeline|quadrantChart|requirementDiagram|C4(?:Context|Container|Component|Dynamic|Deployment)|sankey-beta|xychart-beta|block-beta|packet-beta|architecture-beta|kanban)\b/;
 
 type MessageBlock = { md: string; mermaid?: string };
+
+function mermaidSource(info: string, body: string): string | undefined {
+  const src = body.trim();
+  if (!src) return undefined;
+  if (/\bmermaid\b/i.test(info)) return src;
+  // leading %% comments/directives do not say what the diagram is
+  const first = src.split('\n').find((l) => !l.trim().startsWith('%%')) ?? '';
+  return MERMAID_START.test(first) ? src : undefined;
+}
 
 /** Split a message into markdown chunks that each end at a mermaid fence.
  *  The fence stays in its chunk (source visible, copyable); `mermaid` is the
@@ -196,9 +209,11 @@ type MessageBlock = { md: string; mermaid?: string };
 function diagramBlocks(text: string): MessageBlock[] {
   const blocks: MessageBlock[] = [];
   let last = 0;
-  for (const m of text.matchAll(MERMAID_FENCE)) {
+  for (const m of text.matchAll(FENCE)) {
+    const src = mermaidSource(m[2], m[3]);
+    if (!src) continue;
     const end = (m.index ?? 0) + m[0].length;
-    blocks.push({ md: text.slice(last, end), mermaid: m[1].trim() || undefined });
+    blocks.push({ md: text.slice(last, end), mermaid: src });
     last = end;
   }
   if (last < text.length) blocks.push({ md: text.slice(last) });
