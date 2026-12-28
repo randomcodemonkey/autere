@@ -86,6 +86,26 @@ try {
 	assert.ok(p3.messages[0].content.some((p) => p.text?.startsWith("[image removed from context")), "note present");
 	assert.ok(captured.init.body !== JSON.stringify(b3), "mutated body re-serialized");
 
+	// 3b. Stale tool-result image carrier followed by newer user messages (the
+	// assistant reply errored and was dropped from context): evict and stream.
+	const b3b = {
+		stream: true,
+		messages: [
+			{ role: "user", content: [{ type: "text", text: "look" }] },
+			{ role: "assistant", content: "reading" },
+			{ role: "user", content: [{ type: "text", text: "Attached image(s) from tool result:" }, img()] },
+			{ role: "user", content: [{ type: "text", text: "continue" }] },
+			{ role: "user", content: [{ type: "text", text: "continue again" }] },
+		],
+	};
+	r = await call(b3b);
+	const p3b = JSON.parse(captured.init.body);
+	assert.strictEqual(p3b.stream, true, "stale tool-result image must not demote");
+	assert.ok(
+		!p3b.messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p?.type === "image_url")),
+		"stale tool-result image evicted",
+	);
+
 	// 4. reasoning_effort:"none" scrub still applies without images.
 	const b4 = {
 		stream: true,

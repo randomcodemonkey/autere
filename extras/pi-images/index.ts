@@ -112,6 +112,12 @@ function installStreamFix(): void {
 /** Fetch target: pre-install fetch in the live agent; current global otherwise (smoke tests). */
 const fetchTarget = (): typeof globalThis.fetch => prevFetch ?? globalThis.fetch;
 
+/** pi-ai serializes tool-result images as a synthesized user message. */
+function isToolImageCarrier(m: any): boolean {
+	return m?.role === "user" && Array.isArray(m.content) &&
+		m.content.some((p: any) => p?.type === "text" && p.text === "Attached image(s) from tool result:");
+}
+
 /** Transform an OpenAI-style chat payload in place: scrub reasoning_effort:"none" and evict consumed image blocks. Sets stream:false for a fresh image request. */
 export function transformChatPayload(body: any): { mutated: boolean; freshImage: boolean } {
 	let mutated = false;
@@ -136,7 +142,9 @@ export function transformChatPayload(body: any): { mutated: boolean; freshImage:
 	let lastUser = -1;
 	msgs.forEach((m: any, i: number) => {
 		if (m?.role === "assistant") lastAssistant = i;
-		if (m?.role === "user") lastUser = i;
+		// Synthetic tool-result image carriers are user-role too; only real
+		// user turns end the keep-for-the-turn window for attached images.
+		if (m?.role === "user" && !isToolImageCarrier(m)) lastUser = i;
 	});
 	// Structural detection during the walk only - never string-match the
 	// serialized body for "image_url": text messages may legitimately contain
@@ -149,11 +157,14 @@ export function transformChatPayload(body: any): { mutated: boolean; freshImage:
 		// pi-ai serializes tool-result images as a synthesized user message
 		// ("Attached image(s) from tool result:") - those are model-consumed
 		// views, not real user turns: evict them under the tool-result rule,
-		// not the keep-for-the-turn user rule.
-		const isImageCarrier =
-			m.role === "user" &&
-			m.content.some((p: any) => p.type === "text" && p.text === "Attached image(s) from tool result:");
-		const consumed = m.role === "user" && !isImageCarrier ? i < lastUser : i < lastAssistant;
+		// not the keep-for-the-turn user rule. Also evict when a newer real
+		// user message exists: the assistant reply that consumed the image
+		// may have errored and been dropped from context, leaving the carrier
+		// after the last assistant message forever.
+		const isImageCarrier = isToolImageCarrier(m);
+		const consumed = m.role === "user" && !isImageCarrier
+			? i < lastUser
+			: i < lastAssistant || i < lastUser;
 		if (!consumed) {
 			if (m.content.some((p: any) => p?.type === "image_url")) { freshImage = true; needsStreamFix = true; }
 			continue;
