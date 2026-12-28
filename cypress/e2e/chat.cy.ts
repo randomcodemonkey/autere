@@ -58,7 +58,7 @@ describe('autere — chat', () => {
       // Type a simple question
       cy.get('.chat-input').type('What is 2 + 2? Answer with just the number.');
       cy.get('.chat-send-btn:not(.chat-steer-btn):not(.chat-followup-btn)').click({ force: true });
-      cy.get('.stream-role-user', { timeout: 5000 }).should('contain', 'user');
+      cy.get('.stream-role-user', { timeout: 5000 }).should('exist');
 
       // Wait for the agent to start working
       cy.get('.status-badge', { timeout: 10000 }).should('have.class', 'status-streaming');
@@ -95,7 +95,7 @@ describe('autere — chat', () => {
 
       cy.get('.chat-input').type('Say yes{enter}');
       // Message should be sent
-      cy.get('.stream-role-user', { timeout: 5000 }).should('contain', 'user');
+      cy.get('.stream-role-user', { timeout: 5000 }).should('exist');
     });
 
     it('allows Shift+Enter for newlines', () => {

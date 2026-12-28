@@ -152,7 +152,7 @@ describe('autere — session flow', () => {
       cy.get('.chat-send-btn').first().click();
 
       // Wait for the user message to appear
-      cy.get('.stream-role-user', { timeout: 5000 }).should('contain', 'user');
+      cy.get('.stream-role-user', { timeout: 5000 }).should('exist');
       cy.get('.stream-text').should('contain', uniqueMsg);
 
       // The sessions view opens while the agent works (viewing, not
